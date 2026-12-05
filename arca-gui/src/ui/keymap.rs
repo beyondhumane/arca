@@ -74,23 +74,28 @@ impl Chord {
     /// Whether a text box keeps this chord for itself. Without Ctrl or Alt
     /// a key is text, and some chords with them edit or move through it.
     fn quiet_while_typing(self) -> bool {
-        (!self.ctrl && !self.alt)
-            || matches!(
-                self.key,
-                Key::Z
-                    | Key::Y
-                    | Key::D
-                    | Key::A
-                    | Key::Enter
-                    | Key::ArrowUp
-                    | Key::ArrowDown
-                    | Key::ArrowLeft
-                    | Key::ArrowRight
-                    | Key::Home
-                    | Key::End
-                    | Key::Backspace
-                    | Key::Delete
-            )
+        let moves = matches!(
+            self.key,
+            Key::ArrowUp | Key::ArrowDown | Key::ArrowLeft | Key::ArrowRight
+        );
+        if self.ctrl {
+            moves
+                || matches!(
+                    self.key,
+                    Key::Z
+                        | Key::Y
+                        | Key::D
+                        | Key::A
+                        | Key::Home
+                        | Key::End
+                        | Key::Backspace
+                        | Key::Delete
+                )
+        } else if self.alt {
+            moves || self.key == Key::Enter
+        } else {
+            true
+        }
     }
 
     fn function_key(self) -> bool {

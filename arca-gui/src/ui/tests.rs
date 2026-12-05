@@ -429,6 +429,11 @@ fn the_explorer_shortcuts_mean_what_they_mean_there() {
     for (alt, key) in [(true, "enter"), (true, "up"), (false, "f4")] {
         assert_eq!(shortcut_for(false, false, alt, key, true), None, "{key}");
     }
+    // Alt+D reaches the path bar from a filter box, as it does in the Explorer.
+    assert_eq!(
+        shortcut_for(false, false, true, "d", true),
+        Some(Shortcut::EditPath)
+    );
 }
 
 #[test]

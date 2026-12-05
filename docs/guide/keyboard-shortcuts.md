@@ -9,7 +9,7 @@ keywords: keys shortcuts hotkeys keyboard ctrl alt
 
 List commands apply to the active pane. Text fields and dialogs retain their editing keys.
 
-These are the keys Arca comes with. Every command that has a letter or function key, and a few that have none out of the box, can be given other keys in **Settings > Keyboard shortcuts**: choose **Change** and press the new keys. Keys taken from another command leave it, and Arca says which. The keys that type, move through the list, copy and paste, switch to a numbered tab or change the text size stay fixed, and Ctrl+Alt combinations are refused because many keyboards use them as AltGr.
+These are the keys Arca comes with. Every command in the list below that has Ctrl, Alt or a function key, and the folder tree, which has none out of the box, can be given other keys in **Settings > Keyboard shortcuts**: choose **Change** and press the new keys. Keys taken from another command leave it, and Arca says which. The keys that type, move through the list, copy and paste, switch to a numbered tab or change the text size stay fixed, and Ctrl+Alt combinations are refused because many keyboards use them as AltGr.
 
 | Keys | Action |
 | --- | --- |

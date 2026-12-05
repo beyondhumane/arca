@@ -169,7 +169,8 @@ pub(crate) fn section_words(section: SettingsSection, s: &'static Strings) -> Ve
             s.channel_title,
             s.channel_preview,
         ],
-        SettingsSection::Keybindings | SettingsSection::About => Vec::new(),
+        SettingsSection::Keybindings => vec![s.shortcuts_title, s.keys_change, s.keys_reset_all],
+        SettingsSection::About => Vec::new(),
     }
 }
 
@@ -2195,15 +2196,11 @@ impl Shell {
                             change = Some(index);
                         }
                         let bound = !self.keymap.chords(index).is_empty();
-                        if ui
-                            .add_enabled(bound, egui::Button::new(s.keys_remove).small())
-                            .clicked()
-                        {
+                        if icon_button(ui, icon::X, s.keys_remove, bound).clicked() {
                             clear = Some(index);
                         }
                         let moved = !self.keymap.is_default(index);
-                        if ui
-                            .add_enabled(moved, egui::Button::new(s.keys_reset).small())
+                        if icon_button(ui, icon::ARROW_COUNTER_CLOCKWISE, s.keys_reset, moved)
                             .clicked()
                         {
                             reset = Some(index);
