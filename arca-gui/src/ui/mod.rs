@@ -489,6 +489,24 @@ impl Shell {
         !self.decorated && !cfg!(target_os = "macos")
     }
 
+    /// How much of the bottom of the window cannot be seen, in points.
+    /// Without the system's frame, winit moves the client area one pixel
+    /// down to keep the drop shadow, so its last row falls outside the
+    /// window, and Windows 11 paints its border over the row above it.
+    pub(super) fn hidden_bottom(&self, ctx: &egui::Context) -> f32 {
+        if !cfg!(windows) || !self.own_title_bar() {
+            return 0.0;
+        }
+        let fixed = ctx.input(|i| {
+            i.viewport().maximized.unwrap_or(false) || i.viewport().fullscreen.unwrap_or(false)
+        });
+        if fixed {
+            0.0
+        } else {
+            2.0 / ctx.pixels_per_point()
+        }
+    }
+
     /// Without the system's frame the window has no edges to grab, so the
     /// strip along the border takes that over, and a hairline marks where
     /// the window ends. The pointer is read directly rather than through a
@@ -500,10 +518,12 @@ impl Shell {
         }
         let p = theme::palette_of(ctx);
         let rect = ctx.content_rect();
+        let mut seen = rect;
+        seen.max.y -= self.hidden_bottom(ctx) / 2.0;
         let id = egui::Id::new("arca-window-chrome");
         ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, id))
             .rect_stroke(
-                rect.shrink(0.5),
+                seen,
                 0,
                 egui::Stroke::new(1.0, theme::alpha(p.border, 0.9)),
                 egui::StrokeKind::Inside,

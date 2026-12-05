@@ -23,7 +23,12 @@ impl Shell {
             self.header(ui);
         });
         egui::Panel::bottom("arca-footer")
-            .frame(bar.inner_margin(egui::Margin::symmetric(10, 3)))
+            .frame(bar.inner_margin(egui::Margin {
+                left: 10,
+                right: 10,
+                top: 3,
+                bottom: 3 + self.hidden_bottom(ui.ctx()).round() as i8,
+            }))
             .show(ui, |ui| {
                 region(ui, egui::accesskit::Role::Status, s.status_region);
                 self.footer(ui);
