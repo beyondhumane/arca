@@ -565,9 +565,9 @@ fn run(cli: Cli) -> Result<()> {
 type Link = (String, String, i64);
 type Collected = (Vec<(PathBuf, String, fs::Metadata)>, Vec<Link>);
 
-/// The regular files under `inputs`, each with what the folder listing said
-/// about it, and the symbolic links among them, which are never followed.
-/// Only a TAR keeps the links.
+/// The regular files and folders under `inputs`, each with what the folder
+/// listing said about it and a folder's name ending in `/`, and the symbolic
+/// links among them, which are never followed. Only a TAR keeps the links.
 fn collect_files(inputs: &[PathBuf]) -> Result<Collected> {
     let mut v = Vec::new();
     let mut links = Vec::new();
@@ -588,6 +588,12 @@ fn walk(
     let rel = p.strip_prefix(base).unwrap_or(p);
     let name = rel.to_string_lossy().replace('\\', "/");
     if meta.is_dir() {
+        if rel
+            .components()
+            .any(|c| matches!(c, std::path::Component::Normal(_)))
+        {
+            out.push((p.to_path_buf(), format!("{name}/"), meta));
+        }
         let mut children: Vec<_> = fs::read_dir(p)?.collect::<io::Result<Vec<_>>>()?;
         children.sort_by_key(|d| d.file_name());
         for h in children {
@@ -608,6 +614,11 @@ fn add_tree<W: Write>(
     links: &[Link],
 ) -> Result<()> {
     for s in files {
+        if s.name.ends_with('/') {
+            let mode = arca_tar::mode_of(&fs::metadata(&s.path)?);
+            w.add(&s.name, 0, s.mtime, mode, io::empty())?;
+            continue;
+        }
         let file = File::open(&s.path)?;
         let meta = file.metadata()?;
         let mode = arca_tar::mode_of(&meta);
@@ -862,11 +873,12 @@ fn create(
     let mut files: Vec<arca_zip::Source> = Vec::with_capacity(raw_list.len());
     let mut total = 0u64;
     for (path, name, m) in raw_list {
-        total += m.len();
+        let size = if m.is_dir() { 0 } else { m.len() };
+        total += size;
         files.push(arca_zip::Source {
             path,
             name,
-            size: m.len(),
+            size,
             mtime: mtime_of(&m),
             codec,
             level,
@@ -979,7 +991,7 @@ fn create(
     println!(
         "{}: {} files, {} -> {} ({:.1}% smaller) in {:.3} s \u{b7} {:.0} MiB/s \u{b7} {} threads{}",
         arca_core::volumes::first_output(out, volume).display(),
-        files.len(),
+        files.iter().filter(|s| !s.name.ends_with('/')).count(),
         human(total),
         human(packed),
         ratio,

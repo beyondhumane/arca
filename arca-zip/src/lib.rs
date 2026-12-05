@@ -2398,6 +2398,9 @@ pub fn compress_block(data: &[u8], codec: Codec, level: Level) -> Result<(Vec<u8
 /// The size is here because the scheduling has to know it before anything is
 /// read, and the time because an archive that forgets when a file was written
 /// has lost something the file had.
+///
+/// A name ending in `/` is a folder, stored as an entry of its own so that an
+/// empty one is not lost; nothing is read from its path.
 pub struct Source {
     pub path: std::path::PathBuf,
     pub name: String,
@@ -2632,21 +2635,30 @@ fn write_in_parallel<W: Write + Seek>(
     let threads = resolve_threads(threads);
     let cap = IN_FLIGHT_PER_THREAD * threads as u64;
     w.stream_threads = threads;
-    let weights: Vec<u64> = files.iter().map(|s| s.size.min(cap)).collect();
+    let folder = |s: &Source| s.name.ends_with('/');
+    let weights: Vec<u64> = files
+        .iter()
+        .map(|s| if folder(s) { 0 } else { s.size.min(cap) })
+        .collect();
     let mut bytes = 0u64;
 
     let compress = |i: usize| -> Result<Ready> {
         let s = &files[i];
-        if s.size > cap {
-            return Ok(Ready::Stream);
-        }
-        let data = std::fs::read(&s.path)?;
-        let (c, m, crc) = compress_block(&data, s.codec, s.level)?;
-        let size = data.len() as u64;
-        drop(data);
-        let c = match password {
-            Some(pw) => seal_block(&c, pw)?,
-            None => c,
+        let (c, m, crc, size) = if folder(s) {
+            (Vec::new(), Method::Store, 0, 0)
+        } else {
+            if s.size > cap {
+                return Ok(Ready::Stream);
+            }
+            let data = std::fs::read(&s.path)?;
+            let (c, m, crc) = compress_block(&data, s.codec, s.level)?;
+            let size = data.len() as u64;
+            drop(data);
+            let c = match password {
+                Some(pw) => seal_block(&c, pw)?,
+                None => c,
+            };
+            (c, m, crc, size)
         };
         if !notify(done.fetch_add(1, Ordering::Relaxed) + 1, total, &s.name) {
             return Err(Error::Cancelled);
@@ -2668,8 +2680,8 @@ fn write_in_parallel<W: Write + Seek>(
             }
             Ready::Block(c, m, crc, size) => {
                 match password {
-                    Some(_) => w.add_sealed(&s.name, &c, size, m, Some(s.mtime))?,
-                    None => w.add_compressed(&s.name, &c, crc, size, m, Some(s.mtime))?,
+                    Some(_) if !folder(s) => w.add_sealed(&s.name, &c, size, m, Some(s.mtime))?,
+                    _ => w.add_compressed(&s.name, &c, crc, size, m, Some(s.mtime))?,
                 }
                 bytes += size;
             }
@@ -3051,6 +3063,43 @@ mod tests {
         let r = extract_entry(&mut IoCursor::new(buf), &e, &mut out);
         assert!(r.is_err(), "{r:?}");
         assert_eq!(out.len(), 1001);
+    }
+
+    #[test]
+    fn folders_are_written_as_entries_of_their_own() {
+        let room = std::env::temp_dir().join(format!("arca-folders-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&room);
+        std::fs::create_dir_all(room.join("d/empty")).unwrap();
+        std::fs::write(room.join("d/a.txt"), b"inside").unwrap();
+        let source = |name: &str, path: &str, size: u64| Source {
+            path: room.join(path),
+            name: name.into(),
+            size,
+            mtime: 1_700_000_000,
+            codec: Codec::Deflate,
+            level: Level::NORMAL,
+        };
+        let files = [
+            source("d/", "d", 4096),
+            source("d/a.txt", "d/a.txt", 6),
+            source("d/empty/", "d/empty", 0),
+        ];
+        for password in [None, Some("folder password")] {
+            let out = room.join("out.zip");
+            create_zip(&out, &files, 2, password, &|_, _, _| true).unwrap();
+            let mut archive = ZipArchive::open(std::fs::File::open(&out).unwrap()).unwrap();
+            let names: Vec<_> = archive.entries().iter().map(|e| e.name.clone()).collect();
+            assert_eq!(names, ["d/", "d/a.txt", "d/empty/"]);
+            for i in [0, 2] {
+                let e = &archive.entries()[i];
+                assert!(e.is_dir && !e.encrypted && e.size == 0 && e.compressed_size == 0);
+            }
+            assert_eq!(archive.entries()[1].encrypted, password.is_some());
+            let mut body = Vec::new();
+            archive.extract_to_with(1, &mut body, password).unwrap();
+            assert_eq!(body, b"inside");
+        }
+        std::fs::remove_dir_all(&room).unwrap();
     }
 
     #[test]

@@ -46,7 +46,7 @@ fn repair_rebuilds_an_archive_whose_directory_is_gone() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    assert!(String::from_utf8_lossy(&out.stdout).contains("2 entries recovered, 0 skipped"));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("3 entries recovered, 0 skipped"));
     assert_eq!(
         std::fs::read(&broken).unwrap(),
         before,

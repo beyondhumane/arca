@@ -74,7 +74,7 @@ fn tar_xz_and_txz_round_trip_at_every_level_and_thread_count() {
             assert!(summary.contains("3 files"), "{summary}");
             let listing = ok(dir, &["list", name]);
             assert!(listing.contains("src/sub/\u{00f1}.txt"), "{listing}");
-            assert!(ok(dir, &["test", name]).contains("3 entries verified"));
+            assert!(ok(dir, &["test", name]).contains("5 entries verified"));
             let out = dir.join("out");
             let _ = fs::remove_dir_all(&out);
             ok(dir, &["extract", name, "-o", "out"]);
