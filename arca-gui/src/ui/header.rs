@@ -308,13 +308,25 @@ impl Shell {
         if own_bar {
             self.title_grip(ui);
         }
-        self.tab_strip(ui);
+        let tabs = self.tabs_shown();
+        if tabs {
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if own_bar {
+                        self.window_buttons(ui);
+                    }
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        self.tab_strip(ui);
+                    });
+                });
+            });
+        }
         ui.horizontal(|ui| {
             if icon_button(ui, icon::SIDEBAR_SIMPLE, s.folder_tree, true).clicked() {
                 self.controller.update_settings(toggle_sidebar);
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if own_bar {
+                if own_bar && !tabs {
                     self.window_buttons(ui);
                     ui.separator();
                 }

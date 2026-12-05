@@ -35,8 +35,12 @@ enum TabClick {
 impl Shell {
     /// The row of tabs, shown once there is more than one. With a single
     /// place open it would be a bar holding one name the title already says.
+    pub(super) fn tabs_shown(&self) -> bool {
+        !self.controller.state.one_shot && self.controller.tab_count() > 1
+    }
+
     pub(super) fn tab_strip(&mut self, ui: &mut egui::Ui) {
-        if self.controller.state.one_shot || self.controller.tab_count() < 2 {
+        if !self.tabs_shown() {
             return;
         }
         let s = self.controller.s();
