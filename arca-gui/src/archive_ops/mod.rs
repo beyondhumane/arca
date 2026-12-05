@@ -288,10 +288,9 @@ pub(crate) fn download_update(
 
 /// Runs the installer and stands aside.
 ///
-/// `/update=1` is ours, not Inno's, and tells the installer two things: not to
-/// restart the Explorer to replace the shell menu DLL -- it is left in place
-/// for the next boot and the old one still works -- and to open Arca again when
-/// it finishes.
+/// `/update=1` is ours, not Inno's, and tells the installer to open Arca again
+/// when it finishes. The Explorer is never closed by the installer: it moves
+/// the shell menu DLL it holds aside instead.
 ///
 /// Arca is deliberately not closed here: Inno sees that the program it is about
 /// to replace is open and closes it itself.

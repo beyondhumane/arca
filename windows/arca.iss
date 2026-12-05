@@ -53,6 +53,15 @@ UninstallDisplayIcon={app}\arca-gui.exe
 SetupIconFile=..\brand\arca-monolito.ico
 ChangesEnvironment=yes
 ChangesAssociations=yes
+; The Restart Manager closes every process that has a file about to be replaced
+; open, and the default filter includes *.dll. The Explorer keeps
+; arca_shell.dll loaded, so it was the Explorer that got closed; with
+; /NORESTARTAPPLICATIONS, which the in-app updater passes, nobody brought it
+; back and the user was left with a black screen until they rebooted. The DLL is
+; moved aside instead (see MoveShellDllAside), so only the executables, which
+; are ours, are left for the Restart Manager to close.
+CloseApplications=yes
+CloseApplicationsFilter=*.exe
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -72,13 +81,11 @@ english.TaskFileAssoc=Let Arca open ZIP, 7z, RAR, TAR and other archives
 english.TaskFileAssocIso=Disc images (.iso) too
 english.TaskAddToPath=Add the arca command to PATH
 english.GroupIntegration=System integration:
-english.RestartExplorer=The Explorer needs to restart for the context menu to appear. Restart it now?
 spanish.TaskShellMenu=Anadir Arca al menu contextual del Explorador
 spanish.TaskFileAssoc=Permitir que Arca abra ZIP, 7z, RAR, TAR y otros archivos comprimidos
 spanish.TaskFileAssocIso=Tambien imagenes de disco (.iso)
 spanish.TaskAddToPath=Anadir el comando arca al PATH
 spanish.GroupIntegration=Integracion con el sistema:
-spanish.RestartExplorer=El Explorador tiene que reiniciarse para que aparezca el menu contextual. Reiniciarlo ahora?
 
 [Files]
 Source: "{#BinDir}\arca.exe";            DestDir: "{app}"; Flags: ignoreversion
@@ -86,11 +93,13 @@ Source: "{#BinDir}\arca-gui.exe";        DestDir: "{app}"; Flags: ignoreversion
 ; What arca create --sfx puts in front of the ZIP; arca looks for it beside itself.
 Source: "{#BinDir}\arca-sfx.exe";        DestDir: "{app}"; Flags: ignoreversion
 ; The Explorer loads this DLL and, by design, never unloads it: DllCanUnloadNow
-; returns S_FALSE on purpose. So it stays locked and neither an upgrade nor an
-; uninstall can touch it while the Explorer is running. RestartExplorer below
-; handles the normal case; these flags are the fallback if that is not enough.
-Source: "{#ShellDir}\arca_shell.dll";    DestDir: "{app}"; Flags: ignoreversion restartreplace uninsrestartdelete
+; returns S_FALSE on purpose. So it stays locked while the Explorer is running.
+; A locked file can still be renamed, so MoveShellDllAside renames it before the
+; copy and this one lands in a free name. The Explorer is never closed.
+Source: "{#ShellDir}\arca_shell.dll";    DestDir: "{app}"; Flags: ignoreversion
 Source: "AppxManifest.xml";              DestDir: "{app}"; Flags: ignoreversion
+; Present only when the release could sign it; see RegisterModernMenu.
+Source: "{#ShellDir}\arca-shell.msix";   DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "..\LICENSE";                    DestDir: "{app}"; Flags: ignoreversion
 Source: "..\RAR-NOTICES.txt";             DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md";                  DestDir: "{app}"; Flags: ignoreversion
@@ -288,16 +297,34 @@ begin
   end;
 end;
 
-procedure RegisterModernMenu();
-begin
-  StampManifestVersion();
-  RunHidden('Add-AppxPackage -Register ''' + ExpandConstant('{app}\AppxManifest.xml') +
-            ''' -ExternalLocation ''' + ExpandConstant('{app}') + ''' -ErrorAction SilentlyContinue');
-end;
-
 procedure UnregisterModernMenu();
 begin
   RunHidden('Get-AppxPackage ' + ModernPackage + ' | Remove-AppxPackage -ErrorAction SilentlyContinue');
+end;
+
+// Two routes into the Windows 11 menu. A sparse package signed with a
+// certificate the machine trusts installs for any user, with no Developer Mode;
+// the release ships arca-shell.msix only when it could sign one. Without it the
+// loose manifest is registered in development mode, which Windows accepts only
+// with Developer Mode on, and otherwise the classic menu is all there is.
+// Whatever was registered before goes first: a development registration and a
+// signed one have different publishers, so both would stay and the menu would
+// show Arca twice.
+procedure RegisterModernMenu();
+var
+  Msix: string;
+begin
+  UnregisterModernMenu();
+  Msix := ExpandConstant('{app}\arca-shell.msix');
+  if FileExists(Msix) then
+  begin
+    if RunHidden('Add-AppxPackage -Path ''' + Msix + ''' -ExternalLocation ''' +
+                 ExpandConstant('{app}') + ''' -ErrorAction Stop') = 0 then
+      exit;
+  end;
+  StampManifestVersion();
+  RunHidden('Add-AppxPackage -Register ''' + ExpandConstant('{app}\AppxManifest.xml') +
+            ''' -ExternalLocation ''' + ExpandConstant('{app}') + ''' -ErrorAction SilentlyContinue');
 end;
 
 procedure AddToPath();
@@ -332,29 +359,73 @@ begin
   RegWriteExpandStringValue(HKCU, 'Environment', 'Path', Current);
 end;
 
-// Killing the Explorer is the only way to make it release arca_shell.dll.
-// Windows brings it straight back, and the context menu only picks up changes
-// after this anyway.
-procedure RestartExplorer();
+// Earlier versions killed the Explorer here so that it would let go of
+// arca_shell.dll. When Windows or the installer failed to start it again the
+// desktop stayed black, and there is no safe way to know it will come back. So
+// the Explorer is left alone: a DLL that is loaded cannot be deleted or written
+// over, but it can be renamed within its volume. The running Explorer goes on
+// using the old file under its new name until it next starts, and every new
+// process loads the one just installed.
+procedure DeleteOldShellDlls(const Dir: string);
 var
-  Code: Integer;
+  Found: TFindRec;
 begin
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM explorer.exe', '', SW_HIDE,
-       ewWaitUntilTerminated, Code);
-  Sleep(1500);
-  if not CheckForMutexes('') then
-    Exec(ExpandConstant('{win}\explorer.exe'), '', '', SW_SHOW, ewNoWait, Code);
+  if FindFirst(Dir + '\arca_shell.*.old', Found) then
+  try
+    repeat
+      DeleteFile(Dir + '\' + Found.Name);
+    until not FindNext(Found);
+  finally
+    FindClose(Found);
+  end;
+end;
+
+function MoveShellDllAside(const Dir: string): Boolean;
+var
+  Dll, Aside: string;
+  N: Integer;
+begin
+  Result := True;
+  Dll := Dir + '\arca_shell.dll';
+  DeleteOldShellDlls(Dir);
+  if not FileExists(Dll) then
+    exit;
+  if DeleteFile(Dll) then
+    exit;
+  for N := 1 to 1000 do
+  begin
+    Aside := Dir + '\arca_shell.' + IntToStr(N) + '.old';
+    if not FileExists(Aside) then
+    begin
+      Result := RenameFile(Dll, Aside);
+      exit;
+    end;
+  end;
+  Result := False;
+end;
+
+// The uninstaller removes {app} with everything in it, and a loaded DLL there
+// would keep the folder alive. %TEMP% is on the same volume for a per-user
+// install, so the rename works there too, and the file is gone the next time
+// the temporary folder is cleaned.
+procedure MoveShellDllsOut(const Dir: string);
+var
+  Found: TFindRec;
+begin
+  MoveShellDllAside(Dir);
+  if FindFirst(Dir + '\arca_shell.*.old', Found) then
+  try
+    repeat
+      if not DeleteFile(Dir + '\' + Found.Name) then
+        RenameFile(Dir + '\' + Found.Name,
+                   ExpandConstant('{%TEMP}\arca_shell-') + GetDateTimeString('yyyymmddhhnnsszzz', #0, #0) + '-' + Found.Name);
+    until not FindNext(Found);
+  finally
+    FindClose(Found);
+  end;
 end;
 
 // Whether Arca itself asked for this install, updating in place.
-//
-// Run by hand, killing the Explorer is a second of flicker in exchange for the
-// context menu being current there and then. Updating on its own it is not:
-// nobody asked for their desktop to blink. The DLL entry carries
-// restartreplace, so a locked one is put in place at the next boot, and the old
-// one keeps working meanwhile -- all it does is start arca-gui.exe with
-// arguments. What actually changes between versions are the executables, and
-// those are copied either way.
 function QuietUpgrade(): Boolean;
 begin
   Result := ExpandConstant('{param:update|0}') = '1';
@@ -382,9 +453,8 @@ end;
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   // Before copying: on an upgrade the DLL is already loaded and locked.
-  if (CurStep = ssInstall) and FileExists(ExpandConstant('{app}\arca_shell.dll'))
-     and not QuietUpgrade() then
-    RestartExplorer();
+  if CurStep = ssInstall then
+    MoveShellDllAside(ExpandConstant('{app}'));
 
   if CurStep = ssPostInstall then
   begin
@@ -437,9 +507,9 @@ begin
     UnregisterModernMenu();
     ForgetDefaults();
     RemoveFromPath();
-    // Runs before the files are deleted, so the Explorer lets go of the DLL
-    // and the uninstall does not leave it behind.
-    RestartExplorer();
+    // Runs before the files are deleted, so a DLL the Explorer still holds
+    // does not keep the install folder alive.
+    MoveShellDllsOut(ExpandConstant('{app}'));
   end;
 end;
 
