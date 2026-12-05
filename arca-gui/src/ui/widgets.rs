@@ -24,6 +24,38 @@ impl NamedMenu for Response {
     }
 }
 
+/// A row of text that gives way to the controls at its right end.
+///
+/// The right side is laid out first and the left gets exactly the width that
+/// is left, so long text is cut with an ellipsis where the controls start
+/// instead of running under them, and short text is never cut early by a
+/// guessed width. Every text on the left truncates, and shows the whole of it
+/// on hover.
+pub(crate) fn sides<L, R>(
+    ui: &mut Ui,
+    left: impl FnOnce(&mut Ui) -> L,
+    right: impl FnOnce(&mut Ui) -> R,
+) -> (L, R) {
+    egui::containers::Sides::new()
+        .shrink_left()
+        .truncate()
+        .show(ui, left, right)
+}
+
+/// Lays out `add` in exactly the space left in `ui`, clipped to it.
+///
+/// A resizable panel takes the width of whatever it holds, and keeps it: a
+/// long line inside made it wider than the user had left it, for good. In
+/// here the panel's width is the limit and nothing inside can push it out.
+pub(crate) fn contained<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let rect = ui.available_rect_before_wrap();
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(*ui.layout()));
+    child.set_clip_rect(rect.intersect(ui.clip_rect()));
+    let result = add(&mut child);
+    ui.advance_cursor_after_rect(rect);
+    result
+}
+
 /// A square button holding one glyph, named for screen readers by its tip.
 pub(crate) fn icon_button(ui: &mut Ui, glyph: &str, tip: &str, enabled: bool) -> Response {
     icon_toggle(ui, glyph, tip, enabled, false)

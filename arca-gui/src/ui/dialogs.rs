@@ -494,28 +494,33 @@ impl Shell {
                 hex(p.link),
             );
             ui.add_space(6.0);
-            ui.vertical(|ui| {
-                ui.add_space(2.0);
-                ui.label(
-                    RichText::new(&props.name)
-                        .strong()
-                        .size(text_size(ui.style(), 3.0)),
-                );
-                let kind = if props.is_dir {
-                    s.folder_word
-                } else {
-                    s.file_word
-                };
-                ui.label(
-                    RichText::new(kind)
-                        .size(text_size(ui.style(), -1.0))
-                        .color(hex(p.muted)),
-                );
-            });
+            // The button first, so that the name wraps in what is left of
+            // the row instead of running under it.
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
                 if icon_button(ui, icon::X, s.close_word, true).clicked() {
                     close = true;
                 }
+                ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                    ui.add_space(2.0);
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(&props.name)
+                                .strong()
+                                .size(text_size(ui.style(), 3.0)),
+                        )
+                        .wrap(),
+                    );
+                    let kind = if props.is_dir {
+                        s.folder_word
+                    } else {
+                        s.file_word
+                    };
+                    ui.label(
+                        RichText::new(kind)
+                            .size(text_size(ui.style(), -1.0))
+                            .color(hex(p.muted)),
+                    );
+                });
             });
         });
         ui.add_space(10.0);
@@ -1070,9 +1075,12 @@ impl Shell {
             ui.add_space(6.0);
         }
 
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(s.content_word).strong());
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        sides(
+            ui,
+            |ui| {
+                ui.label(RichText::new(s.content_word).strong());
+            },
+            |ui| {
                 if secondary_button(ui, s.remove_all, count > 0).clicked() {
                     self.controller.state.pending_inputs.clear();
                 }
@@ -1084,8 +1092,8 @@ impl Shell {
                         self.begin_dialog(DialogKind::PickInputs { folders: true });
                     }
                 });
-            });
-        });
+            },
+        );
         ui.add_space(4.0);
         let mut remove = None;
         egui::Frame::new()
@@ -1485,13 +1493,20 @@ impl Shell {
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
                     ui.add_space(20.0);
-                    ui.label(RichText::new(title).font(theme::display(15.0)).strong());
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.add_space(8.0);
-                        if icon_button(ui, icon::X, s.cancel, true).clicked() {
-                            self.cancel_modal(ModalKind::Settings);
-                        }
-                    });
+                    let mut cancel = false;
+                    sides(
+                        ui,
+                        |ui| {
+                            ui.label(RichText::new(title).font(theme::display(15.0)).strong());
+                        },
+                        |ui| {
+                            ui.add_space(8.0);
+                            cancel = icon_button(ui, icon::X, s.cancel, true).clicked();
+                        },
+                    );
+                    if cancel {
+                        self.cancel_modal(ModalKind::Settings);
+                    }
                 },
             )
             .response
@@ -1995,14 +2010,20 @@ impl Shell {
                 ui.separator();
                 ui.horizontal(|ui| {
                     ui.add_space(8.0);
-                    ui.label(
-                        egui::RichText::new(fill(s.custom_themes_in, &[("path", &folder)]))
-                            .small()
-                            .color(hex(p.muted)),
+                    sides(
+                        ui,
+                        |ui| {
+                            ui.label(
+                                egui::RichText::new(fill(s.custom_themes_in, &[("path", &folder)]))
+                                    .small()
+                                    .color(hex(p.muted)),
+                            );
+                        },
+                        |ui| {
+                            add = secondary_button(ui, &format!("+  {}", s.add_theme), true)
+                                .clicked();
+                        },
                     );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        add = secondary_button(ui, &format!("+  {}", s.add_theme), true).clicked();
-                    });
                 });
             });
         LibraryClicks { pick, remove, add }

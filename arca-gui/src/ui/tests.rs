@@ -732,3 +732,88 @@ fn a_ctrl_band_starts_from_the_rows_already_picked() {
     }
     assert!(shell.marquee_base(None, false).iter().all(|picked| !picked));
 }
+
+fn frame_of(width: f32, height: f32) -> egui::RawInput {
+    egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(width, height),
+        )),
+        ..Default::default()
+    }
+}
+
+const LONG_NAME: &str =
+    "game-Halo__Combat_Evolved_(build_201)_[Linux,_i386,_Xbox_US_Rev_2_Assets].tar.xz";
+
+#[test]
+fn long_text_stops_where_the_buttons_beside_it_start() {
+    let ctx = egui::Context::default();
+    let mut seen = None;
+    for _ in 0..3 {
+        ctx.run_ui(frame_of(380.0, 200.0), |ui| {
+            let (text, buttons) = super::widgets::sides(
+                ui,
+                |ui| ui.label(format!("Extracting · {LONG_NAME}")),
+                |ui| (ui.button("Stop"), ui.button("Pause")),
+            );
+            seen = Some((text.rect, buttons.0.rect, buttons.1.rect, ui.max_rect()));
+        })
+        .textures_delta
+        .clear();
+    }
+    let (text, stop, pause, area) = seen.unwrap();
+    assert!(text.width() > 40.0, "{text:?}");
+    assert!(text.right() <= pause.left(), "{text:?} runs into {pause:?}");
+    assert!(pause.right() <= stop.left());
+    assert!(stop.right() <= area.right() + 0.5);
+}
+
+#[test]
+fn short_text_beside_buttons_is_never_cut() {
+    let ctx = egui::Context::default();
+    let mut seen = None;
+    for _ in 0..3 {
+        ctx.run_ui(frame_of(380.0, 200.0), |ui| {
+            let natural = ui
+                .painter()
+                .layout_no_wrap(
+                    "notes.zip".into(),
+                    egui::TextStyle::Body.resolve(ui.style()),
+                    egui::Color32::WHITE,
+                )
+                .size()
+                .x;
+            let (text, _) =
+                super::widgets::sides(ui, |ui| ui.label("notes.zip"), |ui| ui.button("Stop"));
+            seen = Some((text.rect.width(), natural));
+        })
+        .textures_delta
+        .clear();
+    }
+    let (shown, natural) = seen.unwrap();
+    assert!((shown - natural).abs() < 0.5, "{shown} against {natural}");
+}
+
+#[test]
+fn a_long_line_in_a_resizable_panel_does_not_widen_it() {
+    let ctx = egui::Context::default();
+    let mut width = 0.0;
+    for _ in 0..5 {
+        ctx.run_ui(frame_of(1200.0, 700.0), |ui| {
+            let shown = egui::Panel::right("panel")
+                .default_size(300.0)
+                .size_range(280.0..=800.0)
+                .resizable(true)
+                .show(ui, |ui| {
+                    super::widgets::contained(ui, |ui| {
+                        ui.horizontal(|ui| ui.label(LONG_NAME.repeat(4)));
+                    })
+                });
+            width = shown.response.rect.width();
+        })
+        .textures_delta
+        .clear();
+    }
+    assert!((width - 300.0).abs() < 1.0, "the panel grew to {width}");
+}

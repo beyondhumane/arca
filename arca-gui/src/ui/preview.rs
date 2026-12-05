@@ -177,7 +177,7 @@ impl Shell {
                 if matches!(self.controller.state.preview.status, PreviewStatus::Loading) {
                     ui.spinner();
                 }
-                ui.label(RichText::new(message).color(hex(p.muted)));
+                ui.add(egui::Label::new(RichText::new(message).color(hex(p.muted))).wrap());
             });
         }
         if matches!(

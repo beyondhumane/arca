@@ -284,27 +284,30 @@ impl Shell {
                             ui.label(RichText::new(s.empty_folder).color(hex(p.muted)));
                         }
                         for row in rows.iter().take(SHOWN) {
-                            ui.horizontal(|ui| {
-                                ui.set_height(22.0);
-                                ui.label(
-                                    super::theme::icon_text(kind_glyph(row.kind))
-                                        .size(15.0)
-                                        .color(hex(p.focus)),
-                                );
-                                ui.add(egui::Label::new(&row.label).truncate());
-                                if row.is_dir {
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
+                            egui::containers::Sides::new()
+                                .height(22.0)
+                                .shrink_left()
+                                .truncate()
+                                .show(
+                                    ui,
+                                    |ui| {
+                                        ui.label(
+                                            super::theme::icon_text(kind_glyph(row.kind))
+                                                .size(15.0)
+                                                .color(hex(p.focus)),
+                                        );
+                                        ui.label(&row.label);
+                                    },
+                                    |ui| {
+                                        if row.is_dir {
                                             ui.label(
                                                 super::theme::icon_text(icon::CARET_RIGHT)
                                                     .size(12.0)
                                                     .color(hex(p.muted)),
                                             );
-                                        },
-                                    );
-                                }
-                            });
+                                        }
+                                    },
+                                );
                         }
                         if rows.len() > SHOWN {
                             ui.label(
@@ -792,72 +795,69 @@ impl Shell {
                 .pane_filter
                 .as_ref()
                 .is_some_and(|(open, _)| *open == pane);
-        let buttons = 28.0 * if closable { 5.0 } else { 4.0 };
+        let title = directory
+            .trim_end_matches('/')
+            .rsplit('/')
+            .next()
+            .filter(|name| !name.is_empty())
+            .unwrap_or(self.controller.root_label())
+            .to_string();
+        let color = if active { p.text } else { p.muted };
         let header = ui.horizontal(|ui| {
-            let title = directory
-                .trim_end_matches('/')
-                .rsplit('/')
-                .next()
-                .filter(|name| !name.is_empty())
-                .unwrap_or(self.controller.root_label())
-                .to_string();
-            let color = if active { p.text } else { p.muted };
             ui.add_space(8.0);
-            ui.allocate_ui_with_layout(
-                egui::vec2((width - buttons - 16.0).max(40.0), 28.0),
-                egui::Layout::left_to_right(egui::Align::Center),
-                |ui| {
-                    ui.add(
-                        egui::Label::new(RichText::new(title).strong().color(hex(color)))
-                            .truncate(),
-                    )
-                },
-            );
             // Hugging the right edge, so they line up from pane to pane
             // however short the names are.
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                ui.add_space(4.0);
-                if closable && icon_button(ui, icon::X, s.close_pane, true).clicked() {
-                    self.pane_action = Some(PaneAction::Close(pane));
-                }
-                if icon_toggle(ui, icon::FUNNEL, s.find_word, true, filtering).clicked() {
-                    self.pane_action = Some(PaneAction::Filter(pane));
-                }
-                ui.menu_button(
-                    super::theme::icon_text(icon::SORT_ASCENDING)
-                        .size(16.0)
-                        .color(hex(p.muted)),
+            egui::containers::Sides::new()
+                .height(28.0)
+                .shrink_left()
+                .truncate()
+                .show(
+                    ui,
+                    |ui| ui.label(RichText::new(title).strong().color(hex(color))),
                     |ui| {
-                        ui.set_min_width(180.0);
-                        for (column, glyph) in [
-                            (SortColumn::Name, icon::TEXT_AA),
-                            (SortColumn::Size, icon::HARD_DRIVES),
-                            (SortColumn::Modified, icon::CLOCK),
-                            (SortColumn::Type, icon::TAG),
-                        ] {
-                            let label = if column == SortColumn::Name {
-                                s.col_name
-                            } else {
-                                Columns::label(column, s)
-                            };
-                            let on = order.0 == column;
-                            if sort_entry(ui, glyph, label, on, order.1).clicked() {
-                                let ascending = if on { !order.1 } else { true };
-                                self.controller.set_pane_order(pane, (column, ascending));
-                            }
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        ui.add_space(4.0);
+                        if closable && icon_button(ui, icon::X, s.close_pane, true).clicked() {
+                            self.pane_action = Some(PaneAction::Close(pane));
+                        }
+                        if icon_toggle(ui, icon::FUNNEL, s.find_word, true, filtering).clicked() {
+                            self.pane_action = Some(PaneAction::Filter(pane));
+                        }
+                        ui.menu_button(
+                            super::theme::icon_text(icon::SORT_ASCENDING)
+                                .size(16.0)
+                                .color(hex(p.muted)),
+                            |ui| {
+                                ui.set_min_width(180.0);
+                                for (column, glyph) in [
+                                    (SortColumn::Name, icon::TEXT_AA),
+                                    (SortColumn::Size, icon::HARD_DRIVES),
+                                    (SortColumn::Modified, icon::CLOCK),
+                                    (SortColumn::Type, icon::TAG),
+                                ] {
+                                    let label = if column == SortColumn::Name {
+                                        s.col_name
+                                    } else {
+                                        Columns::label(column, s)
+                                    };
+                                    let on = order.0 == column;
+                                    if sort_entry(ui, glyph, label, on, order.1).clicked() {
+                                        let ascending = if on { !order.1 } else { true };
+                                        self.controller.set_pane_order(pane, (column, ascending));
+                                    }
+                                }
+                            },
+                        )
+                        .response
+                        .named_menu(s.sort_word);
+                        if icon_button(ui, icon::ARROW_UP, s.up, can_go_up).clicked() {
+                            self.pane_action = Some(PaneAction::Up(pane));
+                        }
+                        if icon_button(ui, icon::ARROW_CLOCKWISE, s.reload_word, true).clicked() {
+                            self.pane_action = Some(PaneAction::Reload(pane));
                         }
                     },
-                )
-                .response
-                .named_menu(s.sort_word);
-                if icon_button(ui, icon::ARROW_UP, s.up, can_go_up).clicked() {
-                    self.pane_action = Some(PaneAction::Up(pane));
-                }
-                if icon_button(ui, icon::ARROW_CLOCKWISE, s.reload_word, true).clicked() {
-                    self.pane_action = Some(PaneAction::Reload(pane));
-                }
-            });
+                );
         });
         let rect = header.response.rect;
         let span = egui::Rangef::new(rect.left(), rect.left() + width);

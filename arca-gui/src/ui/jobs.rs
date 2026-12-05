@@ -37,20 +37,23 @@ impl Shell {
             .filter(|t| t.active() && !t.quiet)
             .count();
         let any_finished = self.shown_tasks().iter().any(|t| t.finished());
-        ui.horizontal(|ui| {
-            heading(ui, s.operations_title);
-            if running > 0 {
-                muted(ui, fill(s.running_count, &[("n", &running.to_string())]));
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        sides(
+            ui,
+            |ui| {
+                heading(ui, s.operations_title);
+                if running > 0 {
+                    muted(ui, fill(s.running_count, &[("n", &running.to_string())]));
+                }
+            },
+            |ui| {
                 if !docked && icon_button(ui, icon::X, s.hide_word, true).clicked() {
                     self.jobs_open = false;
                 }
                 if any_finished && ui.button(s.clear_finished).clicked() {
                     actions.push(AppAction::ClearFinishedTasks);
                 }
-            });
-        });
+            },
+        );
         ui.separator();
         let tallest = if docked { f32::INFINITY } else { 320.0 };
         let measured = ui.id().with("jobs-content");
@@ -87,12 +90,12 @@ fn task_row(
     enabled: bool,
     actions: &mut Vec<AppAction>,
 ) {
-    ui.horizontal(|ui| {
-        ui.add(
-            egui::Label::new(RichText::new(format!("{} · {}", task.verb, task.subject)).strong())
-                .truncate(),
-        );
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+    sides(
+        ui,
+        |ui| {
+            ui.label(RichText::new(format!("{} · {}", task.verb, task.subject)).strong());
+        },
+        |ui| {
             if task.active() {
                 let stopping = task.stopping();
                 if icon_button(ui, icon::STOP, s.cancel, enabled && !stopping).clicked() {
@@ -110,8 +113,8 @@ fn task_row(
             } else if icon_button(ui, icon::X, s.dismiss_word, enabled).clicked() {
                 actions.push(AppAction::DismissTask(task.id));
             }
-        });
-    });
+        },
+    );
     if task.active() {
         let fraction = task.fraction();
         let count = match (task.status, task.total, task.in_bytes) {
@@ -147,12 +150,16 @@ fn task_row(
         ui.ctx().accesskit_node_builder(bar.id, |node| {
             node.set_label(s.progress_region.to_string());
         });
-        ui.horizontal(|ui| {
-            muted(ui, count);
-            if !timing.is_empty() {
-                muted(ui, timing);
-            }
-        });
+        sides(
+            ui,
+            |ui| {
+                muted(ui, count);
+                if !timing.is_empty() {
+                    muted(ui, timing);
+                }
+            },
+            |_| {},
+        );
         if !task.current_file.is_empty() {
             ui.add(
                 egui::Label::new(

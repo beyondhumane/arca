@@ -59,7 +59,7 @@ impl Shell {
             let rail = layout.rail;
             let shown = panel.show(ui, |ui| {
                 if settled {
-                    self.sidebar(ui, rail);
+                    contained(ui, |ui| self.sidebar(ui, rail));
                 } else {
                     // Draw at the width it is heading for under a clip, so
                     // that the rows do not re-wrap while the panel moves.
@@ -96,7 +96,9 @@ impl Shell {
             .default_size(self.controller.state.settings.preview_width)
             .size_range(280.0..=800.0)
             .resizable(true)
-            .show_collapsible(ui, &mut expanded, |ui| self.preview_panel(ui));
+            .show_collapsible(ui, &mut expanded, |ui| {
+                contained(ui, |ui| self.preview_panel(ui))
+            });
         let settled = ui
             .ctx()
             .animate_bool(egui::Id::new("arca-preview-settled"), preview_open)
@@ -375,27 +377,29 @@ impl Shell {
                         .last()
                         .map(|crumb| crumb.0.clone())
                         .unwrap_or_default();
-                    ui.label(RichText::new(here).strong().color(hex(p.link)));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let filtering = !self.controller.state.active_pane().filter.is_empty();
-                        let panes = self.panes_view();
-                        let active = self.controller.state.browser.active;
-                        let on = if panes {
-                            filtering
-                                || self.pane_filter.as_ref().is_some_and(|(o, _)| *o == active)
+                    let filtering = !self.controller.state.active_pane().filter.is_empty();
+                    let panes = self.panes_view();
+                    let active = self.controller.state.browser.active;
+                    let on = if panes {
+                        filtering || self.pane_filter.as_ref().is_some_and(|(o, _)| *o == active)
+                    } else {
+                        self.filter_open || filtering
+                    };
+                    let find_tip = format!("{}  ({})", s.find_word, shortcut_label("ctrl-f", s));
+                    let (_, find) = sides(
+                        ui,
+                        |ui| {
+                            ui.label(RichText::new(here).strong().color(hex(p.link)));
+                        },
+                        |ui| icon_toggle(ui, icon::FUNNEL, &find_tip, true, on).clicked(),
+                    );
+                    if find {
+                        if panes {
+                            self.toggle_pane_filter(active);
                         } else {
-                            self.filter_open || filtering
-                        };
-                        let find_tip =
-                            format!("{}  ({})", s.find_word, shortcut_label("ctrl-f", s));
-                        if icon_toggle(ui, icon::FUNNEL, &find_tip, true, on).clicked() {
-                            if panes {
-                                self.toggle_pane_filter(active);
-                            } else {
-                                self.toggle_filter();
-                            }
+                            self.toggle_filter();
                         }
-                    });
+                    }
                 });
                 let wanted = !self.panes_view()
                     && (self.filter_open || !self.controller.state.active_pane().filter.is_empty());
