@@ -152,13 +152,13 @@ fn tab(
     );
     let text_left = rect.left() + 32.0;
     let text_room = (close_rect.left() - 4.0 - text_left).max(0.0);
-    let mut job = egui::text::LayoutJob::simple_singleline(
-        label.name.clone(),
+    let galley = one_line(
+        ui,
+        &label.name,
         egui::TextStyle::Body.resolve(ui.style()),
         ink,
+        text_room,
     );
-    job.wrap = egui::text::TextWrapping::truncate_at_width(text_room);
-    let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
     let elided = galley.elided;
     ui.painter().galley(
         egui::pos2(text_left, rect.center().y - galley.size().y / 2.0),

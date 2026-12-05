@@ -890,3 +890,33 @@ fn tabs_share_the_strip_and_scroll_once_they_would_get_too_narrow() {
     assert_eq!(tab_slot(900.0, 0.0, 100.0, 3), 2);
     assert_eq!(tab_slot(-40.0, 0.0, 100.0, 3), 0);
 }
+
+#[test]
+fn a_name_painted_into_a_cell_ends_in_an_ellipsis_and_never_past_it() {
+    let ctx = egui::Context::default();
+    let mut seen = None;
+    ctx.run_ui(frame_of(800.0, 200.0), |ui| {
+        let font = egui::TextStyle::Body.resolve(ui.style());
+        let cut =
+            super::widgets::one_line(ui, LONG_NAME, font.clone(), egui::Color32::WHITE, 160.0);
+        let whole = super::widgets::one_line(ui, "notes.zip", font, egui::Color32::WHITE, 160.0);
+        seen = Some((
+            cut.elided,
+            cut.size().x,
+            cut.rows
+                .iter()
+                .flat_map(|row| row.glyphs.iter())
+                .map(|glyph| glyph.chr)
+                .collect::<String>(),
+            whole.elided,
+            whole.text().to_string(),
+        ));
+    })
+    .textures_delta
+    .clear();
+    let (elided, width, text, short_elided, short) = seen.unwrap();
+    assert!(elided && width <= 160.0, "{width}");
+    assert!(text.ends_with('…'), "{text}");
+    assert!(!short_elided);
+    assert_eq!(short, "notes.zip");
+}

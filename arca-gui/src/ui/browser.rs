@@ -100,7 +100,9 @@ fn carried(ctx: &egui::Context, path: &str) -> bool {
         .is_some_and(|rows| rows.0.iter().any(|root| root == path))
 }
 
-fn paint_name(ui: &egui::Ui, rect: Rect, row: &Row, look: &RowLook, p: Palette) {
+/// Paints the row's glyph and name, leaving `end` free at the right, and
+/// says whether the name had to be cut.
+fn paint_name(ui: &egui::Ui, rect: Rect, end: f32, row: &Row, look: &RowLook, p: Palette) -> bool {
     let painter = ui.painter_at(rect);
     let glyph = if row.up {
         icon::ARROW_BEND_LEFT_UP
@@ -128,13 +130,14 @@ fn paint_name(ui: &egui::Ui, rect: Rect, row: &Row, look: &RowLook, p: Palette) 
         x += 16.0;
     }
     let color = if look.cut { p.muted } else { p.text };
-    painter.text(
-        egui::pos2(x, rect.center().y),
-        Align2::LEFT_CENTER,
-        &row.label,
-        font,
+    let name = super::widgets::one_line(ui, &row.label, font, hex(color), rect.right() - end - x);
+    let elided = name.elided;
+    painter.galley(
+        egui::pos2(x, rect.center().y - name.size().y / 2.0),
+        name,
         hex(color),
     );
+    elided
 }
 
 impl Shell {
@@ -655,7 +658,9 @@ impl Shell {
                                     if self.renaming_here(row) {
                                         self.rename_field(ui, cell.shrink2(Vec2::new(24.0, 1.0)));
                                     } else {
-                                        paint_name(ui, cell, row, &look, p);
+                                        if paint_name(ui, cell, 6.0, row, &look, p) {
+                                            response.clone().on_hover_text(&row.label);
+                                        }
                                     }
                                     continue;
                                 }
@@ -970,7 +975,10 @@ impl Shell {
                 if self.renaming_here(row) && active {
                     self.rename_field(ui, rect.shrink2(Vec2::new(24.0, 1.0)));
                 } else {
-                    paint_name(ui, rect.shrink2(Vec2::new(0.0, 0.0)), row, &look, p);
+                    let end = if row.is_dir && !row.up { 24.0 } else { 6.0 };
+                    if paint_name(ui, rect, end, row, &look, p) {
+                        response.clone().on_hover_text(&row.label);
+                    }
                 }
                 if row.is_dir && !row.up {
                     ui.painter().text(

@@ -56,6 +56,21 @@ pub(crate) fn contained<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     result
 }
 
+/// One line of `text` no wider than `width`, ending in an ellipsis when it
+/// had to be cut, for text painted straight into a rect: the painter clips
+/// at the rect's edge mid-letter and gives no sign anything is missing.
+pub(crate) fn one_line(
+    ui: &Ui,
+    text: &str,
+    font: egui::FontId,
+    color: Color32,
+    width: f32,
+) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_string(), font, color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(0.0));
+    ui.painter().layout_job(job)
+}
+
 /// A square button holding one glyph, named for screen readers by its tip.
 pub(crate) fn icon_button(ui: &mut Ui, glyph: &str, tip: &str, enabled: bool) -> Response {
     icon_toggle(ui, glyph, tip, enabled, false)
@@ -553,12 +568,13 @@ pub(crate) fn nav_item(
         if selected { hex(p.focus) } else { hex(p.muted) },
     );
     if !rail {
-        let mut job = egui::text::LayoutJob::single_section(
-            label.to_string(),
-            egui::TextFormat::simple(theme::text_font(ui.style(), 0.0), visuals.text_color()),
+        let galley = one_line(
+            ui,
+            label,
+            theme::text_font(ui.style(), 0.0),
+            visuals.text_color(),
+            rect.width() - 36.0,
         );
-        job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 36.0);
-        let galley = ui.painter().layout_job(job);
         ui.painter().galley(
             egui::pos2(rect.left() + 30.0, rect.center().y - galley.size().y / 2.0),
             galley,
