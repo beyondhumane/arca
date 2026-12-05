@@ -640,6 +640,13 @@ fn f2_starts_renaming_a_file_on_disk_too() {
         .unwrap();
     shell.controller.state.active_pane_mut().cursor = Some(index);
     shell.shortcut(Shortcut::Rename);
+    assert!(
+        shell.controller.state.renaming.is_none(),
+        "the cursor alone is not a selection"
+    );
+    let row = shell.controller.visible_rows()[index].clone();
+    shell.controller.set_checked(&row, true);
+    shell.shortcut(Shortcut::Rename);
     let renaming = shell.controller.state.renaming.clone();
     assert_eq!(
         renaming.map(|(_, label)| label).as_deref(),
@@ -816,4 +823,29 @@ fn a_long_line_in_a_resizable_panel_does_not_widen_it() {
         .clear();
     }
     assert!((width - 300.0).abs() < 1.0, "the panel grew to {width}");
+}
+
+#[test]
+fn f2_renames_the_selection_and_not_just_the_cursor() {
+    let row = |path: &str| {
+        let mut row = crate::up_row("x/");
+        row.up = false;
+        row.path = path.to_string();
+        row.label = path.to_string();
+        row
+    };
+    let rows = vec![crate::up_row("x/"), row("a"), row("b"), row("c")];
+    let none = |_: &crate::Row| false;
+    assert!(rename_target(&rows, Some(2), none).is_none());
+
+    let only_c = |r: &crate::Row| r.path == "c";
+    assert_eq!(rename_target(&rows, Some(1), only_c).unwrap().path, "c");
+    assert_eq!(rename_target(&rows, None, only_c).unwrap().path, "c");
+
+    let b_and_c = |r: &crate::Row| r.path == "b" || r.path == "c";
+    assert_eq!(rename_target(&rows, Some(2), b_and_c).unwrap().path, "b");
+    assert!(rename_target(&rows, Some(1), b_and_c).is_none());
+
+    let everything = |_: &crate::Row| true;
+    assert!(rename_target(&rows, Some(0), everything).is_none());
 }

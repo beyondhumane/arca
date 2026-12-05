@@ -1999,13 +1999,9 @@ impl Shell {
             Shortcut::Undo if self.controller.state.undo.is_some() => self.controller.undo_last(),
             Shortcut::Rename => {
                 let rows = self.controller.visible_rows();
-                if let Some(row) = self
-                    .controller
-                    .state
-                    .active_pane()
-                    .cursor
-                    .and_then(|i| rows.get(i))
-                    .filter(|row| !row.up)
+                let cursor = self.controller.state.active_pane().cursor;
+                if let Some(row) =
+                    rename_target(&rows, cursor, |row| self.controller.is_checked(row))
                 {
                     let path = row.path.clone();
                     self.begin_rename(&path, false);

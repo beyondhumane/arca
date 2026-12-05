@@ -624,3 +624,24 @@ pub(crate) fn side_button(button: eframe::egui::PointerButton) -> Option<Shortcu
         _ => None,
     }
 }
+
+/// The row F2 renames: the one under the cursor if it is selected, otherwise
+/// the only selected row. Renaming acts on the selection, as copying and
+/// deleting do; the cursor on its own only says where the keyboard is.
+pub(crate) fn rename_target(
+    rows: &[Row],
+    cursor: Option<usize>,
+    checked: impl Fn(&Row) -> bool,
+) -> Option<&Row> {
+    let under = cursor
+        .and_then(|index| rows.get(index))
+        .filter(|row| !row.up && checked(row));
+    if under.is_some() {
+        return under;
+    }
+    let mut picked = rows.iter().filter(|row| !row.up && checked(row));
+    match (picked.next(), picked.next()) {
+        (Some(only), None) => Some(only),
+        _ => None,
+    }
+}
