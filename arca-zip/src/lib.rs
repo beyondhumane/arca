@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod aes;
+pub mod deflate;
 pub mod pages;
 mod reader;
 mod repair;
@@ -13,8 +14,6 @@ pub use reader::ExtractionReader;
 pub use repair::{repair, repair_with, Recovered, Repaired, Skipped};
 
 use arca_core::{limits, Codec, Cursor, Entry, Error, Level, Method, Result};
-use flate2::write::DeflateEncoder;
-use flate2::Compression;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 
 const SIG_EOCD: u32 = 0x0605_4b50;
@@ -1838,7 +1837,7 @@ fn compress_stream<R: Read, S: Write>(
             uncompressed += n as u64;
         },
         Method::Deflate => {
-            let mut enc = DeflateEncoder::new(counter, Compression::new(level.to_flate2()));
+            let mut enc = deflate::deflater(counter, level);
             loop {
                 let n = data.read(&mut buf)?;
                 if n == 0 {
@@ -2355,7 +2354,7 @@ fn deflate_block(data: &[u8], level: Level) -> Result<Vec<u8>> {
             }
         }
     }
-    let mut e = DeflateEncoder::new(Vec::new(), Compression::new(level.to_flate2()));
+    let mut e = deflate::deflater(Vec::new(), level);
     e.write_all(data)?;
     Ok(e.finish()?)
 }
@@ -3052,6 +3051,33 @@ mod tests {
         let r = extract_entry(&mut IoCursor::new(buf), &e, &mut out);
         assert!(r.is_err(), "{r:?}");
         assert_eq!(out.len(), 1001);
+    }
+
+    #[test]
+    fn a_fast_entry_that_will_not_compress_is_no_bigger_than_stored() {
+        let mut x = 0x9e37_79b9_7f4a_7c15u64;
+        let body: Vec<u8> = (0..(2 << 20) / 8)
+            .flat_map(|_| {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                x.to_le_bytes()
+            })
+            .collect();
+        let limit = body.len() + 5 * body.len().div_ceil(0xffff) + 64;
+        let mut w = ZipWriter::new(IoCursor::new(Vec::new()));
+        w.add("noise.bin", &body[..], Codec::Deflate, Level::FAST, None)
+            .unwrap();
+        let buf = w.finish().unwrap().into_inner();
+        let a = ZipArchive::open(IoCursor::new(buf.clone())).unwrap();
+        let e = a.entries()[0].clone();
+        assert!(e.compressed_size as usize <= limit, "{}", e.compressed_size);
+        let mut out = Vec::new();
+        extract_entry(&mut IoCursor::new(buf), &e, &mut out).unwrap();
+        assert_eq!(out, body);
+
+        let (block, ..) = compress_block(&body, Codec::Deflate, Level::FAST).unwrap();
+        assert!(block.len() <= limit, "{}", block.len());
     }
 
     fn eocd_field(buf: &[u8], at: usize) -> usize {

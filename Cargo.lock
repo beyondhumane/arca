@@ -522,6 +522,7 @@ dependencies = [
  "arca-core",
  "arca-tar",
  "arca-xz",
+ "arca-zip",
  "bzip2",
  "flate2",
  "zstd",

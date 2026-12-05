@@ -601,6 +601,22 @@ fn walk(
     Ok(())
 }
 
+/// The files of a new TAR, then its symbolic links.
+fn add_tree<W: Write>(
+    w: &mut TarWriter<W>,
+    files: &[arca_zip::Source],
+    links: &[Link],
+) -> Result<()> {
+    for s in files {
+        let file = File::open(&s.path)?;
+        let meta = file.metadata()?;
+        let mode = arca_tar::mode_of(&meta);
+        let entrada = BufReader::with_capacity(BUF, file);
+        w.add(&s.name, meta.len(), s.mtime, mode, entrada)?;
+    }
+    add_links(w, links)
+}
+
 /// The symbolic links of a new TAR, after its files.
 fn add_links<W: Write>(w: &mut TarWriter<W>, links: &[Link]) -> Result<()> {
     for (name, target, mtime) in links {
@@ -881,24 +897,15 @@ fn create(
         }
         Container::Tar | Container::TarGz => {
             staged(out, volume, |f| {
-                let dest: Box<dyn Write> = if format_kind == Format::TarGz {
-                    Box::new(flate2::write::GzEncoder::new(
-                        f,
-                        flate2::Compression::new(level.to_flate2()),
-                    ))
+                if format_kind == Format::TarGz {
+                    let mut w = TarWriter::new(arca_stream::gzip(f, level)?);
+                    add_tree(&mut w, &files, &links)?;
+                    w.finish()?.finish()?.flush()?;
                 } else {
-                    Box::new(f)
-                };
-                let mut w = TarWriter::new(dest);
-                for s in &files {
-                    let file = File::open(&s.path)?;
-                    let meta = file.metadata()?;
-                    let mode = arca_tar::mode_of(&meta);
-                    let entrada = BufReader::with_capacity(BUF, file);
-                    w.add(&s.name, meta.len(), s.mtime, mode, entrada)?;
+                    let mut w = TarWriter::new(f);
+                    add_tree(&mut w, &files, &links)?;
+                    w.finish()?.flush()?;
                 }
-                add_links(&mut w, &links)?;
-                w.finish()?.flush()?;
                 Ok(())
             })?
             .1
@@ -908,14 +915,7 @@ fn create(
                 let e = arca_stream::encoder(f, format_kind, level, requested_threads, None)?;
                 let used = e.workers();
                 let mut w = TarWriter::new(e);
-                for s in &files {
-                    let file = File::open(&s.path)?;
-                    let meta = file.metadata()?;
-                    let mode = arca_tar::mode_of(&meta);
-                    let entrada = BufReader::with_capacity(BUF, file);
-                    w.add(&s.name, meta.len(), s.mtime, mode, entrada)?;
-                }
-                add_links(&mut w, &links)?;
+                add_tree(&mut w, &files, &links)?;
                 w.finish()?.finish()?.flush()?;
                 Ok(used)
             })?;

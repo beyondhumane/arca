@@ -170,7 +170,7 @@ fn rewrite(
 /// The compressor a TAR goes through on its way to the file.
 pub(super) enum Packed<W: Write> {
     Plain(W),
-    Gz(flate2::write::GzEncoder<W>),
+    Gz(arca_stream::GzEncoder<W>),
     Stream(arca_stream::Encoder<W>),
 }
 
@@ -178,10 +178,7 @@ impl<W: Write> Packed<W> {
     pub(super) fn new(out: W, format: Format, level: Level) -> Result<Self> {
         Ok(match format {
             Format::Tar => Packed::Plain(out),
-            Format::TarGz => Packed::Gz(flate2::write::GzEncoder::new(
-                out,
-                flate2::Compression::new(level.to_flate2()),
-            )),
+            Format::TarGz => Packed::Gz(arca_stream::gzip(out, level)?),
             _ => Packed::Stream(arca_stream::encoder(out, format, level, 0, None)?),
         })
     }

@@ -116,7 +116,7 @@ fn spool_path(out: &Path) -> PathBuf {
 
 enum Packed<W: Write> {
     Plain(W),
-    Gz(flate2::write::GzEncoder<W>),
+    Gz(arca_stream::GzEncoder<W>),
     Stream(arca_stream::Encoder<W>),
 }
 
@@ -124,10 +124,7 @@ impl<W: Write> Packed<W> {
     fn new(out: W, format: Format) -> Result<Self> {
         Ok(match format {
             Format::Tar => Packed::Plain(out),
-            Format::TarGz => Packed::Gz(flate2::write::GzEncoder::new(
-                out,
-                flate2::Compression::new(Level::NORMAL.to_flate2()),
-            )),
+            Format::TarGz => Packed::Gz(arca_stream::gzip(out, Level::NORMAL)?),
             _ => Packed::Stream(arca_stream::encoder(out, format, Level::NORMAL, 0, None)?),
         })
     }

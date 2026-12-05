@@ -291,8 +291,16 @@ fn rest_is_empty_tar(decoder: &mut impl Read) -> bool {
         && rest.iter().all(|&b| b == 0)
 }
 
+pub use gz::GzEncoder;
+
+/// A gzip encoder for a `.tar.gz`, a format [`handles`] does not claim and
+/// [`encoder`] therefore refuses.
+pub fn gzip<W: Write>(out: W, level: Level) -> Result<GzEncoder<W>> {
+    Ok(gz::encoder(out, level)?)
+}
+
 enum Kind<W: Write> {
-    Gzip(flate2::write::GzEncoder<W>),
+    Gzip(gz::GzEncoder<W>),
     Xz(arca_xz::Encoder<W>),
     Bzip2(bzip2::write::BzEncoder<W>),
     #[cfg(feature = "codecs-native")]
@@ -320,7 +328,7 @@ pub fn encoder<W: Write>(
 ) -> Result<Encoder<W>> {
     Ok(match codec(format).ok_or_else(|| not_a_stream(format))? {
         Codec::Gzip => Encoder {
-            kind: Kind::Gzip(gz::encoder(out, level)),
+            kind: Kind::Gzip(gz::encoder(out, level)?),
             workers: 1,
         },
         Codec::Xz => {

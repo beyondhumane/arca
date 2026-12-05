@@ -1,8 +1,8 @@
 use crate::BUF;
 use arca_core::{Error, Level, Result};
+use arca_zip::deflate::{deflater, Deflater};
 use flate2::bufread::MultiGzDecoder;
-use flate2::write::GzEncoder;
-use flate2::Compression;
+use flate2::Crc;
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
@@ -72,6 +72,44 @@ pub(crate) fn open(path: &Path) -> Result<Box<dyn Read + Send>> {
     Ok(Box::new(decoder(BufReader::with_capacity(BUF, file))))
 }
 
-pub(crate) fn encoder<W: Write>(out: W, level: Level) -> GzEncoder<W> {
-    GzEncoder::new(out, Compression::new(level.to_flate2()))
+/// Compresses into one gzip member. Nothing is complete until
+/// [`GzEncoder::finish`] has written the trailer.
+pub struct GzEncoder<W: Write> {
+    deflate: Deflater<W>,
+    crc: Crc,
+}
+
+pub(crate) fn encoder<W: Write>(mut out: W, level: Level) -> io::Result<GzEncoder<W>> {
+    let n = level.to_flate2();
+    let xfl = match n {
+        9.. => 2,
+        0 | 1 => 4,
+        _ => 0,
+    };
+    out.write_all(&[MAGIC[0], MAGIC[1], MAGIC[2], 0, 0, 0, 0, 0, xfl, 255])?;
+    Ok(GzEncoder {
+        deflate: deflater(out, level),
+        crc: Crc::new(),
+    })
+}
+
+impl<W: Write> GzEncoder<W> {
+    pub fn finish(self) -> io::Result<W> {
+        let mut out = self.deflate.finish()?;
+        out.write_all(&self.crc.sum().to_le_bytes())?;
+        out.write_all(&self.crc.amount().to_le_bytes())?;
+        Ok(out)
+    }
+}
+
+impl<W: Write> Write for GzEncoder<W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let n = self.deflate.write(buf)?;
+        self.crc.update(&buf[..n]);
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.deflate.flush()
+    }
 }

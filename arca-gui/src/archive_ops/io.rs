@@ -1635,10 +1635,7 @@ pub(crate) fn compress_with(
             let sources = (files.as_slice(), links.as_slice());
             staged_parts(out, volume, |raw| {
                 if format == Format::TarGz {
-                    let gz = flate2::write::GzEncoder::new(
-                        raw,
-                        flate2::Compression::new(level.to_flate2()),
-                    );
+                    let gz = arca_stream::gzip(raw, level)?;
                     tar_into(gz, sources, notify, &mut source_bytes)?
                         .finish()?
                         .flush()?;
