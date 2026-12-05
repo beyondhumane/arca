@@ -236,7 +236,7 @@ mod windows_impl {
         // transparent. Without this second pass those icons come out invisible.
         if pixels.iter().skip(3).step_by(4).all(|&a| a == 0) {
             let m = read_bits(dc, mask, w, h);
-            for (i, px) in pixels.chunks_exact_mut(4).enumerate() {
+            for (i, px) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                 let transparent = m.get(i * 4).copied().unwrap_or(0) != 0;
                 px[3] = if transparent { 0 } else { 255 };
             }
@@ -247,7 +247,7 @@ mod windows_impl {
         let _ = DeleteObject(mask);
 
         // GDI hands these over as BGRA; a texture wants RGBA.
-        for px in pixels.chunks_exact_mut(4) {
+        for px in pixels.as_chunks_mut::<4>().0 {
             px.swap(0, 2);
         }
         Some(Icon {
@@ -330,7 +330,7 @@ mod tests {
         // Not a blank square: an icon nobody can see would pass every other
         // check here.
         assert!(
-            file.rgba.chunks_exact(4).any(|px| px[3] > 0),
+            file.rgba.as_chunks::<4>().0.iter().any(|px| px[3] > 0),
             "fully transparent"
         );
 

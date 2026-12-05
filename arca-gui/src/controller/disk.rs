@@ -543,6 +543,7 @@ impl Volume {
 
 /// Mount points that belong to the system rather than to a volume someone
 /// plugged in or set aside.
+#[cfg(target_os = "linux")]
 fn system_mount(mount: &str) -> bool {
     mount == "/"
         || mount == "[SWAP]"
@@ -1927,6 +1928,7 @@ pub(crate) fn apps_for(_path: &Path) -> Vec<DesktopApp> {
 }
 
 /// The entry of a .desktop file if it is shown and takes the MIME type.
+#[cfg(any(target_os = "linux", test))]
 pub(crate) fn desktop_app(text: &str, mime: &str) -> Option<DesktopApp> {
     let mut name = None;
     let mut exec = None;
@@ -1987,6 +1989,7 @@ fn open_with_chooser(_path: &Path) -> Result<(), String> {
 }
 
 /// "2026-10-16T19:27:00" for a Unix time, the shape .trashinfo wants.
+#[cfg(all(unix, not(target_os = "macos")))]
 fn iso_utc(secs: i64) -> String {
     let days = secs.div_euclid(86_400);
     let rest = secs.rem_euclid(86_400);

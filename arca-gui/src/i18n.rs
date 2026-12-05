@@ -89,6 +89,7 @@ pub struct Strings {
     pub review_notes: &'static str,
     pub download_update: &'static str,
     pub update_installed: &'static str,
+    #[cfg_attr(windows, allow(dead_code))]
     pub update_unwritable: &'static str,
     pub no_notes: &'static str,
     pub settings_general: &'static str,
