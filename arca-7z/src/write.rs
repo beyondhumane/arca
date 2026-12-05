@@ -703,7 +703,7 @@ pub(crate) fn methods(
                 let (order, memory) = ppmd_parameters(level, size);
                 PpmdOptions::from_order_memory_size(order, memory).into()
             }
-            Stage::Deflate => DeflateOptions::from_level(level.to_flate2()).into(),
+            Stage::Deflate => DeflateOptions::from_level(deflate_level(level)).into(),
             #[cfg(feature = "codecs-native")]
             Stage::Bzip2 => sevenz_rust2::encoder_options::Bzip2Options::from_level(preset).into(),
             #[cfg(feature = "codecs-native")]
@@ -797,6 +797,18 @@ impl Read for Lazy<'_, '_> {
             return Err(io::Error::other("7z source changed size during creation"));
         }
         Ok(size)
+    }
+}
+
+/// zlib-rs at level 1 codes every block with fixed Huffman tables and never
+/// falls back to stored blocks, so data that does not compress grows by about
+/// 5.5%. The encoder lives in the vendored crate, out of reach of the guard
+/// `arca-zip` puts around level 1, so 7z asks for level 2, the fastest one
+/// that stores what it cannot shrink.
+fn deflate_level(level: Level) -> u32 {
+    match level.to_flate2() {
+        1 => 2,
+        n => n,
     }
 }
 
