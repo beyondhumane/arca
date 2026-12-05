@@ -332,6 +332,7 @@ impl Shell {
             if icon_button(ui, icon::SIDEBAR_SIMPLE, s.folder_tree, true).clicked() {
                 self.controller.update_settings(toggle_sidebar);
             }
+            self.nav_buttons(ui);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if own_bar && !tabs {
                     self.window_buttons(ui);
@@ -352,6 +353,7 @@ impl Shell {
                     self.toggle_search();
                 }
                 self.view_menu(ui);
+                self.filter_button(ui);
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     self.breadcrumbs(ui);
                 });
@@ -359,96 +361,86 @@ impl Shell {
         });
     }
 
-    /// Above the list, as Strata has it: back, forward, up, the folder's
-    /// name, and the funnel; the filter row slides out underneath.
-    fn nav_row(&mut self, ui: &mut egui::Ui) {
+    /// Back, forward and up, at the start of the bar that holds the path,
+    /// as in the Explorer.
+    fn nav_buttons(&mut self, ui: &mut egui::Ui) {
         let s = self.controller.s();
-        let p = palette_of(ui.ctx());
         let idle = self.background_idle();
+        if icon_button(ui, icon::ARROW_LEFT, s.back, self.controller.can_go_back()).clicked() {
+            self.controller.dispatch(AppAction::Back);
+        }
+        if icon_button(
+            ui,
+            icon::ARROW_RIGHT,
+            s.forward,
+            self.controller.can_go_forward(),
+        )
+        .clicked()
+        {
+            self.controller.dispatch(AppAction::Forward);
+        }
+        let up = idle && self.browsing() && self.controller.can_go_up();
+        if icon_button(ui, icon::ARROW_UP, s.up, up).clicked() {
+            self.controller.dispatch(AppAction::Up);
+        }
+    }
+
+    /// The funnel, at the end of the same bar.
+    fn filter_button(&mut self, ui: &mut egui::Ui) {
+        let s = self.controller.s();
+        let filtering = !self.controller.state.active_pane().filter.is_empty();
+        let panes = self.panes_view();
+        let active = self.controller.state.browser.active;
+        let on = if panes {
+            filtering || self.pane_filter.as_ref().is_some_and(|(o, _)| *o == active)
+        } else {
+            self.filter_open || filtering
+        };
+        let tip = format!("{}  ({})", s.find_word, self.keymap.label_for("ctrl-f", s));
+        if icon_toggle(ui, icon::FUNNEL, &tip, self.browsing(), on).clicked() {
+            if panes {
+                self.toggle_pane_filter(active);
+            } else {
+                self.toggle_filter();
+            }
+        }
+    }
+
+    fn browsing(&self) -> bool {
+        self.controller.state.archive.is_some() || self.controller.on_disk()
+    }
+
+    /// The filter row, sliding out above the list while the funnel is on.
+    fn nav_row(&mut self, ui: &mut egui::Ui) {
+        let p = palette_of(ui.ctx());
+        let wanted = !self.panes_view()
+            && (self.filter_open || !self.controller.state.active_pane().filter.is_empty());
+        let open = ui
+            .ctx()
+            .animate_bool(egui::Id::new("arca-filter-open"), wanted);
+        if open <= 0.0 {
+            return;
+        }
         egui::Frame::new()
             .fill(hex(p.surface))
-            .inner_margin(egui::Margin::symmetric(8, 4))
+            .inner_margin(egui::Margin::symmetric(8, 2))
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    if icon_button(ui, icon::ARROW_LEFT, s.back, self.controller.can_go_back())
-                        .clicked()
-                    {
-                        self.controller.dispatch(AppAction::Back);
-                    }
-                    if icon_button(
-                        ui,
-                        icon::ARROW_RIGHT,
-                        s.forward,
-                        self.controller.can_go_forward(),
-                    )
-                    .clicked()
-                    {
-                        self.controller.dispatch(AppAction::Forward);
-                    }
-                    if icon_button(
-                        ui,
-                        icon::ARROW_UP,
-                        s.up,
-                        idle && self.controller.can_go_up(),
-                    )
-                    .clicked()
-                    {
-                        self.controller.dispatch(AppAction::Up);
-                    }
-                    ui.add_space(6.0);
-                    let here = self
-                        .crumbs()
-                        .last()
-                        .map(|crumb| crumb.0.clone())
-                        .unwrap_or_default();
-                    let filtering = !self.controller.state.active_pane().filter.is_empty();
-                    let panes = self.panes_view();
-                    let active = self.controller.state.browser.active;
-                    let on = if panes {
-                        filtering || self.pane_filter.as_ref().is_some_and(|(o, _)| *o == active)
-                    } else {
-                        self.filter_open || filtering
-                    };
-                    let find_tip =
-                        format!("{}  ({})", s.find_word, self.keymap.label_for("ctrl-f", s));
-                    let (_, find) = sides(
-                        ui,
-                        |ui| {
-                            ui.label(RichText::new(here).strong().color(hex(p.link)));
-                        },
-                        |ui| icon_toggle(ui, icon::FUNNEL, &find_tip, true, on).clicked(),
-                    );
-                    if find {
-                        if panes {
-                            self.toggle_pane_filter(active);
-                        } else {
-                            self.toggle_filter();
-                        }
-                    }
-                });
-                let wanted = !self.panes_view()
-                    && (self.filter_open || !self.controller.state.active_pane().filter.is_empty());
-                let open = ui
-                    .ctx()
-                    .animate_bool(egui::Id::new("arca-filter-open"), wanted);
-                if open > 0.0 {
-                    let full = ui.spacing().interact_size.y + 6.0;
-                    let (rect, _) = ui.allocate_exact_size(
-                        egui::vec2(ui.available_width(), full * open),
-                        egui::Sense::hover(),
-                    );
-                    let mut child = ui.new_child(
-                        egui::UiBuilder::new()
-                            .max_rect(egui::Rect::from_min_size(
-                                rect.min,
-                                egui::vec2(rect.width(), full),
-                            ))
-                            .layout(egui::Layout::left_to_right(egui::Align::Center)),
-                    );
-                    child.set_clip_rect(rect.intersect(ui.clip_rect()));
-                    child.multiply_opacity(open);
-                    self.filter(&mut child);
-                }
+                let full = ui.spacing().interact_size.y + 6.0;
+                let (rect, _) = ui.allocate_exact_size(
+                    egui::vec2(ui.available_width(), full * open),
+                    egui::Sense::hover(),
+                );
+                let mut child = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(egui::Rect::from_min_size(
+                            rect.min,
+                            egui::vec2(rect.width(), full),
+                        ))
+                        .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                );
+                child.set_clip_rect(rect.intersect(ui.clip_rect()));
+                child.multiply_opacity(open);
+                self.filter(&mut child);
             });
     }
 

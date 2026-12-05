@@ -2565,6 +2565,10 @@ impl Shell {
     }
 
     pub(super) fn close_tab(&mut self, tab: usize) {
+        if self.controller.tab_count() < 2 {
+            self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
         let front = tab == self.controller.active_tab();
         if self.controller.close_tab(tab) && front {
             self.tab_changed();

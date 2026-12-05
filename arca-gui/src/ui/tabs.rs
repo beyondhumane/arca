@@ -33,10 +33,12 @@ enum TabClick {
 }
 
 impl Shell {
-    /// The row of tabs, shown once there is more than one. With a single
-    /// place open it would be a bar holding one name the title already says.
+    /// The row of tabs. With Arca drawing the title bar it is always there,
+    /// as in the Explorer and the browsers, since it shares the row with the
+    /// window buttons. Under the system's title bar a lone tab would be a bar
+    /// of its own holding the name the title already says.
     pub(super) fn tabs_shown(&self) -> bool {
-        !self.controller.state.one_shot && self.controller.tab_count() > 1
+        !self.controller.state.one_shot && (self.own_title_bar() || self.controller.tab_count() > 1)
     }
 
     pub(super) fn tab_strip(&mut self, ui: &mut egui::Ui) {
