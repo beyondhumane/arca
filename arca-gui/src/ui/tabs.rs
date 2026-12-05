@@ -50,13 +50,15 @@ impl Shell {
         let can_change = self.controller.can_change_tab() && self.modal_kind().is_none();
         let mut click = None;
         region(ui, egui::accesskit::Role::TabList, s.tabs_region);
+        ui.spacing_mut().item_spacing.x = 2.0;
+        let room = ui.available_width() - 36.0;
+        let width = tab_width(room, labels.len());
         egui::ScrollArea::horizontal()
             .id_salt("arca-tabs")
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-            .auto_shrink([false, true])
+            .max_width(room)
+            .scroll_source(egui::scroll_area::ScrollSource::MOUSE_WHEEL)
             .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.x = 2.0;
-                let width = tab_width(ui.available_width() - 36.0, labels.len());
                 let left = ui.cursor().min.x;
                 ui.horizontal(|ui| {
                     for (index, label) in labels.iter().enumerate() {
@@ -73,11 +75,11 @@ impl Shell {
                             });
                         }
                     }
-                    if icon_button(ui, icon::PLUS, s.new_tab, can_change).clicked() {
-                        click = Some(TabClick::New);
-                    }
                 });
             });
+        if icon_button(ui, icon::PLUS, s.new_tab, can_change).clicked() {
+            click = Some(TabClick::New);
+        }
         match click {
             Some(TabClick::Pick(index)) => self.switch_tab(index),
             Some(TabClick::Close(index)) => self.close_tab(index),
@@ -109,6 +111,13 @@ fn tab(
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, front, &label.name)
     });
+    if front {
+        let seen = egui::Id::new("arca-tab-front");
+        if ui.data(|data| data.get_temp::<u64>(seen)) != Some(label.id) {
+            ui.data_mut(|data| data.insert_temp(seen, label.id));
+            response.scroll_to_me(None);
+        }
+    }
     let hovered = response.hovered();
     let fill = if front {
         hex(p.background)
