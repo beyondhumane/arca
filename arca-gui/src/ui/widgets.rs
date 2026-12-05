@@ -71,6 +71,24 @@ pub(crate) fn one_line(
     ui.painter().layout_job(job)
 }
 
+/// The tallest a menu may be: the window, less a margin. The popup is moved
+/// to stay inside the window, but one taller than the window cannot be, and
+/// its ends were cut off.
+pub(crate) fn menu_room(ctx: &egui::Context) -> f32 {
+    (ctx.content_rect().height() - 24.0).max(96.0)
+}
+
+/// The contents of a menu, scrolling once they are taller than the window,
+/// the way a long native menu scrolls when the screen runs out.
+pub(crate) fn fitted<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let room = menu_room(ui.ctx());
+    egui::ScrollArea::vertical()
+        .id_salt("arca-menu-scroll")
+        .max_height(room)
+        .show(ui, add)
+        .inner
+}
+
 /// A square button holding one glyph, named for screen readers by its tip.
 pub(crate) fn icon_button(ui: &mut Ui, glyph: &str, tip: &str, enabled: bool) -> Response {
     icon_toggle(ui, glyph, tip, enabled, false)

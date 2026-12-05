@@ -920,3 +920,32 @@ fn a_name_painted_into_a_cell_ends_in_an_ellipsis_and_never_past_it() {
     assert!(!short_elided);
     assert_eq!(short, "notes.zip");
 }
+
+#[test]
+fn a_menu_taller_than_the_window_scrolls_inside_it() {
+    let ctx = egui::Context::default();
+    let mut shown = None;
+    for _ in 0..3 {
+        ctx.run_ui(frame_of(500.0, 300.0), |ui| {
+            let area = egui::Area::new(egui::Id::new("menu"))
+                .fixed_pos(egui::pos2(10.0, 10.0))
+                .constrain(true)
+                .show(ui.ctx(), |ui| {
+                    super::widgets::fitted(ui, |ui| {
+                        for n in 0..60 {
+                            let _ = ui.button(format!("entry {n}"));
+                        }
+                    })
+                });
+            shown = Some(area.response.rect);
+        })
+        .textures_delta
+        .clear();
+    }
+    let rect = shown.unwrap();
+    assert!(rect.height() > 96.0, "{rect:?}");
+    assert!(
+        rect.bottom() <= 300.0 && rect.top() >= 0.0,
+        "{rect:?} leaves the window"
+    );
+}

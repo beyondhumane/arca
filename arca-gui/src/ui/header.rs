@@ -197,96 +197,98 @@ impl Shell {
         let columns = self.controller.state.browser.columns;
         let flat = self.controller.state.settings.flat;
         ui.menu_button(super::theme::icon_text(icon::LIST).size(16.0), |ui| {
-            // A right-to-left row inside a menu would otherwise stretch the
-            // menu across the whole window.
-            ui.set_min_width(240.0);
-            ui.set_max_width(240.0);
-            group_label(ui, s.view_group);
-            let view = self.controller.state.settings.browser_view;
-            for (glyph, label, want, want_flat) in [
-                (icon::COLUMNS, s.panes_view, BrowserView::Panes, false),
-                (
-                    icon::LIST_BULLETS,
-                    s.details_view,
-                    BrowserView::Details,
-                    false,
-                ),
-                (icon::ROWS, s.flat_view, BrowserView::Details, true),
-            ] {
-                let on = if want == BrowserView::Details {
-                    !columns && flat == want_flat
-                } else {
-                    columns && view == want
-                };
-                if pick_entry(ui, glyph, label, on).clicked() && !on {
-                    self.switch_view(want, want_flat);
+            super::widgets::fitted(ui, |ui| {
+                // A right-to-left row inside a menu would otherwise stretch the
+                // menu across the whole window.
+                ui.set_min_width(240.0);
+                ui.set_max_width(240.0);
+                group_label(ui, s.view_group);
+                let view = self.controller.state.settings.browser_view;
+                for (glyph, label, want, want_flat) in [
+                    (icon::COLUMNS, s.panes_view, BrowserView::Panes, false),
+                    (
+                        icon::LIST_BULLETS,
+                        s.details_view,
+                        BrowserView::Details,
+                        false,
+                    ),
+                    (icon::ROWS, s.flat_view, BrowserView::Details, true),
+                ] {
+                    let on = if want == BrowserView::Details {
+                        !columns && flat == want_flat
+                    } else {
+                        columns && view == want
+                    };
+                    if pick_entry(ui, glyph, label, on).clicked() && !on {
+                        self.switch_view(want, want_flat);
+                    }
                 }
-            }
-            let preview = self.controller.state.settings.preview_visible;
-            if pick_entry(ui, icon::EYE, s.preview_panel, preview).clicked() {
-                self.controller
-                    .update_settings(|settings| settings.preview_visible = !preview);
-            }
-            ui.separator();
-            group_label(ui, s.panes_view);
-            let next_pane = self.controller.state.settings.next_pane;
-            if pick_entry(ui, icon::COLUMNS, s.next_pane, next_pane).clicked() {
-                self.set_next_pane(!next_pane);
-            }
-            let folder_peek = self.controller.state.settings.folder_peek;
-            if pick_entry(ui, icon::FOLDER_OPEN, s.folder_peek, folder_peek).clicked() {
-                self.controller
-                    .update_settings(|settings| settings.folder_peek = !folder_peek);
-            }
-            let pointer_focus = self.controller.state.settings.pointer_focus;
-            if pick_entry(ui, icon::CURSOR, s.pointer_focus, pointer_focus).clicked() {
-                self.controller
-                    .update_settings(|settings| settings.pointer_focus = !pointer_focus);
-            }
-            ui.separator();
-            group_label(ui, s.density_title);
-            let density = self.controller.state.settings.density;
-            for (glyph, label, want) in [
-                (
-                    icon::ARROWS_IN_LINE_VERTICAL,
-                    s.compact_word,
-                    Density::Compact,
-                ),
-                (icon::ARROWS_OUT_LINE_VERTICAL, s.airy_word, Density::Airy),
-            ] {
-                if pick_entry(ui, glyph, label, density == want).clicked() && density != want {
+                let preview = self.controller.state.settings.preview_visible;
+                if pick_entry(ui, icon::EYE, s.preview_panel, preview).clicked() {
                     self.controller
-                        .update_settings(|settings| settings.density = want);
+                        .update_settings(|settings| settings.preview_visible = !preview);
                 }
-            }
-            ui.separator();
-            group_label(ui, s.text_size_title);
-            let size = self.controller.state.settings.text_size;
-            let mut step = None;
-            ui.horizontal(|ui| {
-                ui.add_space(6.0);
-                ui.label(
-                    super::theme::icon_text(icon::TEXT_AA)
-                        .size(15.0)
-                        .color(hex(p.focus)),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    step = stepper(
-                        ui,
-                        &format!("{size:.0}"),
-                        size > TEXT_LEAST,
-                        size < TEXT_MOST,
+                ui.separator();
+                group_label(ui, s.panes_view);
+                let next_pane = self.controller.state.settings.next_pane;
+                if pick_entry(ui, icon::COLUMNS, s.next_pane, next_pane).clicked() {
+                    self.set_next_pane(!next_pane);
+                }
+                let folder_peek = self.controller.state.settings.folder_peek;
+                if pick_entry(ui, icon::FOLDER_OPEN, s.folder_peek, folder_peek).clicked() {
+                    self.controller
+                        .update_settings(|settings| settings.folder_peek = !folder_peek);
+                }
+                let pointer_focus = self.controller.state.settings.pointer_focus;
+                if pick_entry(ui, icon::CURSOR, s.pointer_focus, pointer_focus).clicked() {
+                    self.controller
+                        .update_settings(|settings| settings.pointer_focus = !pointer_focus);
+                }
+                ui.separator();
+                group_label(ui, s.density_title);
+                let density = self.controller.state.settings.density;
+                for (glyph, label, want) in [
+                    (
+                        icon::ARROWS_IN_LINE_VERTICAL,
+                        s.compact_word,
+                        Density::Compact,
+                    ),
+                    (icon::ARROWS_OUT_LINE_VERTICAL, s.airy_word, Density::Airy),
+                ] {
+                    if pick_entry(ui, glyph, label, density == want).clicked() && density != want {
+                        self.controller
+                            .update_settings(|settings| settings.density = want);
+                    }
+                }
+                ui.separator();
+                group_label(ui, s.text_size_title);
+                let size = self.controller.state.settings.text_size;
+                let mut step = None;
+                ui.horizontal(|ui| {
+                    ui.add_space(6.0);
+                    ui.label(
+                        super::theme::icon_text(icon::TEXT_AA)
+                            .size(15.0)
+                            .color(hex(p.focus)),
                     );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        step = stepper(
+                            ui,
+                            &format!("{size:.0}"),
+                            size > TEXT_LEAST,
+                            size < TEXT_MOST,
+                        );
+                    });
                 });
+                if let Some(step) = step {
+                    self.step_text_size(f32::from(step));
+                }
+                ui.separator();
+                let hidden = self.controller.state.settings.show_hidden;
+                if pick_entry(ui, icon::EYE_SLASH, s.hidden_files, hidden).clicked() {
+                    self.controller.dispatch(AppAction::SetShowHidden(!hidden));
+                }
             });
-            if let Some(step) = step {
-                self.step_text_size(f32::from(step));
-            }
-            ui.separator();
-            let hidden = self.controller.state.settings.show_hidden;
-            if pick_entry(ui, icon::EYE_SLASH, s.hidden_files, hidden).clicked() {
-                self.controller.dispatch(AppAction::SetShowHidden(!hidden));
-            }
         })
         .response
         .named_menu(s.view_group);
@@ -586,197 +588,202 @@ impl Shell {
         let writable = self.controller.writable();
         let on_disk = self.controller.on_disk();
         ui.menu_button(super::theme::icon_text(icon::DOTS_THREE).size(16.0), |ui| {
-            let can_tab = self.controller.can_change_tab() && !self.controller.state.one_shot;
-            if menu_entry(ui, icon::TABS, s.new_tab, "ctrl-t", can_tab).clicked() {
-                self.new_tab(None);
-                ui.close();
-            }
-            ui.separator();
-            if let Some(release) = &self.controller.state.update {
-                let label = fill(s.update_ready, &[("version", &release.tag)]);
-                if ui.button(label).clicked() {
-                    self.overflow_action(OverflowAction::Release);
+            super::widgets::fitted(ui, |ui| {
+                let can_tab = self.controller.can_change_tab() && !self.controller.state.one_shot;
+                if menu_entry(ui, icon::TABS, s.new_tab, "ctrl-t", can_tab).clicked() {
+                    self.new_tab(None);
+                    ui.close();
                 }
                 ui.separator();
-            }
-            group_label(ui, s.archive_group);
-            let can_add = idle && archive && writable;
-            if ui
-                .add_enabled(can_add, egui::Button::new(s.add_files_word))
-                .clicked()
-            {
-                self.overflow_action(OverflowAction::AddFiles);
-            }
-            if ui
-                .add_enabled(can_add, egui::Button::new(s.add_folders_word))
-                .clicked()
-            {
-                self.overflow_action(OverflowAction::AddFolders);
-            }
-            if ui
-                .add_enabled(can_add, egui::Button::new(s.new_folder))
-                .clicked()
-            {
-                self.overflow_action(OverflowAction::NewFolder);
-            }
-            let undo = idle && self.controller.state.undo.is_some();
-            if ui
-                .add_enabled(
-                    undo,
-                    egui::Button::new(s.undo_word).shortcut_text(shortcut_label("ctrl-z", s)),
-                )
-                .clicked()
-            {
-                self.overflow_action(OverflowAction::Undo);
-            }
-            if ui
-                .add_enabled(idle && archive, egui::Button::new(s.save_copy))
-                .clicked()
-            {
-                self.overflow_action(OverflowAction::SaveCopy);
-            }
-            if ui
-                .add_enabled(
-                    idle && self.controller.can_change_password(),
-                    egui::Button::new(s.password_action),
-                )
-                .clicked()
-            {
-                self.controller.dispatch(AppAction::BeginPasswordChange);
-            }
-            let comment =
-                self.controller.can_comment() || !self.controller.archive_comment().is_empty();
-            if ui
-                .add_enabled(idle && comment, egui::Button::new(s.comment_action))
-                .clicked()
-            {
-                self.overflow_action(OverflowAction::Comment);
-            }
-            if ui
-                .add_enabled(
-                    idle && archive && crate::repairable(self.controller.state.format),
-                    egui::Button::new(s.repair_action),
-                )
-                .clicked()
-            {
-                self.overflow_action(OverflowAction::Repair);
-            }
-            if self.controller.can_close_archive()
-                && ui
-                    .add_enabled(idle, egui::Button::new(s.close_archive))
-                    .clicked()
-            {
-                self.controller.dispatch(AppAction::CloseArchive);
-            }
-            ui.separator();
-            group_label(ui, s.selection_group);
-            let browsing = archive || on_disk;
-            if ui
-                .add_enabled(
-                    idle && browsing,
-                    egui::Button::new(s.select_all).shortcut_text(shortcut_label("ctrl-a", s)),
-                )
-                .clicked()
-            {
-                self.controller.dispatch(AppAction::SelectAllVisible);
-            }
-            if ui
-                .add_enabled(
-                    idle && browsing,
-                    egui::Button::new(s.invert_selection)
-                        .shortcut_text(shortcut_label("ctrl-i", s)),
-                )
-                .clicked()
-            {
-                self.controller.dispatch(AppAction::InvertVisible);
-            }
-            if ui
-                .add_enabled(
-                    idle,
-                    egui::Button::new(s.clear_selection).shortcut_text(shortcut_label("escape", s)),
-                )
-                .clicked()
-            {
-                self.controller.dispatch(AppAction::ClearSelection);
-            }
-            if clipboard::AVAILABLE {
-                ui.separator();
-                group_label(ui, s.clipboard_group);
+                if let Some(release) = &self.controller.state.update {
+                    let label = fill(s.update_ready, &[("version", &release.tag)]);
+                    if ui.button(label).clicked() {
+                        self.overflow_action(OverflowAction::Release);
+                    }
+                    ui.separator();
+                }
+                group_label(ui, s.archive_group);
+                let can_add = idle && archive && writable;
                 if ui
-                    .add_enabled(self.can_copy_files(), egui::Button::new(s.copy_word))
+                    .add_enabled(can_add, egui::Button::new(s.add_files_word))
                     .clicked()
                 {
-                    self.dispatch_clipboard(false);
+                    self.overflow_action(OverflowAction::AddFiles);
                 }
                 if ui
+                    .add_enabled(can_add, egui::Button::new(s.add_folders_word))
+                    .clicked()
+                {
+                    self.overflow_action(OverflowAction::AddFolders);
+                }
+                if ui
+                    .add_enabled(can_add, egui::Button::new(s.new_folder))
+                    .clicked()
+                {
+                    self.overflow_action(OverflowAction::NewFolder);
+                }
+                let undo = idle && self.controller.state.undo.is_some();
+                if ui
                     .add_enabled(
-                        self.can_copy_files()
-                            && writable
-                            && (self.controller.on_disk() || clipboard::CUTS),
-                        egui::Button::new(s.cut_word),
+                        undo,
+                        egui::Button::new(s.undo_word).shortcut_text(shortcut_label("ctrl-z", s)),
                     )
                     .clicked()
                 {
-                    self.dispatch_clipboard(true);
+                    self.overflow_action(OverflowAction::Undo);
+                }
+                if ui
+                    .add_enabled(idle && archive, egui::Button::new(s.save_copy))
+                    .clicked()
+                {
+                    self.overflow_action(OverflowAction::SaveCopy);
                 }
                 if ui
                     .add_enabled(
-                        self.can_paste_files() && writable,
-                        egui::Button::new(s.paste_word),
+                        idle && self.controller.can_change_password(),
+                        egui::Button::new(s.password_action),
                     )
                     .clicked()
                 {
-                    self.dispatch_paste();
+                    self.controller.dispatch(AppAction::BeginPasswordChange);
                 }
-            }
-            ui.separator();
-            group_label(ui, s.view_group);
-            let mut hidden = self.controller.state.settings.show_hidden;
-            if ui.checkbox(&mut hidden, s.show_hidden).changed() {
-                self.controller.dispatch(AppAction::SetShowHidden(hidden));
-            }
-            let recent = self.controller.state.settings.recent.clone();
-            ui.menu_button(s.recent_group, |ui| {
-                for path in recent.iter().take(RECENT_MAX) {
-                    let name = std::path::Path::new(path)
-                        .file_name()
-                        .map(|name| name.to_string_lossy().to_string())
-                        .unwrap_or_else(|| path.clone());
+                let comment =
+                    self.controller.can_comment() || !self.controller.archive_comment().is_empty();
+                if ui
+                    .add_enabled(idle && comment, egui::Button::new(s.comment_action))
+                    .clicked()
+                {
+                    self.overflow_action(OverflowAction::Comment);
+                }
+                if ui
+                    .add_enabled(
+                        idle && archive && crate::repairable(self.controller.state.format),
+                        egui::Button::new(s.repair_action),
+                    )
+                    .clicked()
+                {
+                    self.overflow_action(OverflowAction::Repair);
+                }
+                if self.controller.can_close_archive()
+                    && ui
+                        .add_enabled(idle, egui::Button::new(s.close_archive))
+                        .clicked()
+                {
+                    self.controller.dispatch(AppAction::CloseArchive);
+                }
+                ui.separator();
+                group_label(ui, s.selection_group);
+                let browsing = archive || on_disk;
+                if ui
+                    .add_enabled(
+                        idle && browsing,
+                        egui::Button::new(s.select_all).shortcut_text(shortcut_label("ctrl-a", s)),
+                    )
+                    .clicked()
+                {
+                    self.controller.dispatch(AppAction::SelectAllVisible);
+                }
+                if ui
+                    .add_enabled(
+                        idle && browsing,
+                        egui::Button::new(s.invert_selection)
+                            .shortcut_text(shortcut_label("ctrl-i", s)),
+                    )
+                    .clicked()
+                {
+                    self.controller.dispatch(AppAction::InvertVisible);
+                }
+                if ui
+                    .add_enabled(
+                        idle,
+                        egui::Button::new(s.clear_selection)
+                            .shortcut_text(shortcut_label("escape", s)),
+                    )
+                    .clicked()
+                {
+                    self.controller.dispatch(AppAction::ClearSelection);
+                }
+                if clipboard::AVAILABLE {
+                    ui.separator();
+                    group_label(ui, s.clipboard_group);
                     if ui
-                        .add_enabled(idle, egui::Button::new(name))
-                        .on_hover_text(path)
+                        .add_enabled(self.can_copy_files(), egui::Button::new(s.copy_word))
                         .clicked()
                     {
-                        self.controller
-                            .dispatch(AppAction::Open(PathBuf::from(path)));
+                        self.dispatch_clipboard(false);
+                    }
+                    if ui
+                        .add_enabled(
+                            self.can_copy_files()
+                                && writable
+                                && (self.controller.on_disk() || clipboard::CUTS),
+                            egui::Button::new(s.cut_word),
+                        )
+                        .clicked()
+                    {
+                        self.dispatch_clipboard(true);
+                    }
+                    if ui
+                        .add_enabled(
+                            self.can_paste_files() && writable,
+                            egui::Button::new(s.paste_word),
+                        )
+                        .clicked()
+                    {
+                        self.dispatch_paste();
                     }
                 }
                 ui.separator();
+                group_label(ui, s.view_group);
+                let mut hidden = self.controller.state.settings.show_hidden;
+                if ui.checkbox(&mut hidden, s.show_hidden).changed() {
+                    self.controller.dispatch(AppAction::SetShowHidden(hidden));
+                }
+                let recent = self.controller.state.settings.recent.clone();
+                ui.menu_button(s.recent_group, |ui| {
+                    for path in recent.iter().take(RECENT_MAX) {
+                        let name = std::path::Path::new(path)
+                            .file_name()
+                            .map(|name| name.to_string_lossy().to_string())
+                            .unwrap_or_else(|| path.clone());
+                        if ui
+                            .add_enabled(idle, egui::Button::new(name))
+                            .on_hover_text(path)
+                            .clicked()
+                        {
+                            self.controller
+                                .dispatch(AppAction::Open(PathBuf::from(path)));
+                        }
+                    }
+                    ui.separator();
+                    if ui
+                        .add_enabled(!recent.is_empty(), egui::Button::new(s.clear_history))
+                        .clicked()
+                    {
+                        self.controller
+                            .update_settings(|settings| settings.recent.clear());
+                    }
+                });
+                ui.separator();
+                group_label(ui, s.application_group);
                 if ui
-                    .add_enabled(!recent.is_empty(), egui::Button::new(s.clear_history))
+                    .add_enabled(idle, egui::Button::new(s.settings))
                     .clicked()
                 {
-                    self.controller
-                        .update_settings(|settings| settings.recent.clear());
+                    self.controller.state.show_settings = true;
+                }
+                if ui
+                    .add(
+                        egui::Button::new(s.shortcuts_title).shortcut_text(shortcut_label("f1", s)),
+                    )
+                    .clicked()
+                {
+                    self.controller.state.show_shortcuts = true;
+                }
+                if ui.button(s.bench_menu).clicked() {
+                    self.controller.open_bench();
                 }
             });
-            ui.separator();
-            group_label(ui, s.application_group);
-            if ui
-                .add_enabled(idle, egui::Button::new(s.settings))
-                .clicked()
-            {
-                self.controller.state.show_settings = true;
-            }
-            if ui
-                .add(egui::Button::new(s.shortcuts_title).shortcut_text(shortcut_label("f1", s)))
-                .clicked()
-            {
-                self.controller.state.show_shortcuts = true;
-            }
-            if ui.button(s.bench_menu).clicked() {
-                self.controller.open_bench();
-            }
         })
         .response
         .named_menu(s.more_word);

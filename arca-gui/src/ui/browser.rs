@@ -1201,6 +1201,10 @@ impl Shell {
     }
 
     pub(super) fn row_menu(&mut self, ui: &mut egui::Ui, row: Option<&Row>, index: usize) {
+        super::widgets::fitted(ui, |ui| self.row_menu_items(ui, row, index));
+    }
+
+    fn row_menu_items(&mut self, ui: &mut egui::Ui, row: Option<&Row>, index: usize) {
         let s = self.controller.s();
         let idle = self.background_idle();
         let writable = self.controller.can_change();
@@ -1314,12 +1318,14 @@ impl Shell {
                 if apps.is_empty() {
                     ui.label(RichText::new(s.no_opener).color(hex(p.muted)));
                 }
-                for app in &apps {
-                    if menu_entry(ui, icon::APP_WINDOW, &app.name, "", true).clicked() {
-                        self.controller.open_with(path, Some(app));
-                        ui.close();
+                super::widgets::fitted(ui, |ui| {
+                    for app in &apps {
+                        if menu_entry(ui, icon::APP_WINDOW, &app.name, "", true).clicked() {
+                            self.controller.open_with(path, Some(app));
+                            ui.close();
+                        }
                     }
-                }
+                });
             });
         });
         true

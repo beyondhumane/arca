@@ -383,36 +383,38 @@ fn tree(
                 *event = Some(TreeEvent::Drop(payload.0.clone(), id.clone()));
             }
             response.context_menu(|ui| {
-                let mut first = true;
-                for action in RowAction::ALL {
-                    if !action.offered(context.on_disk)
-                        || !action.shown(context.on_disk)
-                        || matches!(
-                            action,
-                            RowAction::View
-                                | RowAction::OpenInPane
-                                | RowAction::OpenInNewTab
-                                | RowAction::Pin
-                                | RowAction::OpenWith
-                                | RowAction::ExtractAll
-                                | RowAction::TestArchive
-                                | RowAction::Comment
-                                | RowAction::Repair
-                        )
-                        || (action.writable_only() && !context.writable)
-                    {
-                        continue;
+                super::widgets::fitted(ui, |ui| {
+                    let mut first = true;
+                    for action in RowAction::ALL {
+                        if !action.offered(context.on_disk)
+                            || !action.shown(context.on_disk)
+                            || matches!(
+                                action,
+                                RowAction::View
+                                    | RowAction::OpenInPane
+                                    | RowAction::OpenInNewTab
+                                    | RowAction::Pin
+                                    | RowAction::OpenWith
+                                    | RowAction::ExtractAll
+                                    | RowAction::TestArchive
+                                    | RowAction::Comment
+                                    | RowAction::Repair
+                            )
+                            || (action.writable_only() && !context.writable)
+                        {
+                            continue;
+                        }
+                        if action.starts_group() && !first {
+                            ui.separator();
+                        }
+                        first = false;
+                        let (text, keys) = action.label(context.s);
+                        let keys = super::dialogs::shortcut_label(keys, context.s);
+                        if menu_entry(ui, action.glyph(), text, &keys, true).clicked() {
+                            *event = Some(TreeEvent::Action(action, id.clone()));
+                        }
                     }
-                    if action.starts_group() && !first {
-                        ui.separator();
-                    }
-                    first = false;
-                    let (text, keys) = action.label(context.s);
-                    let keys = super::dialogs::shortcut_label(keys, context.s);
-                    if menu_entry(ui, action.glyph(), text, &keys, true).clicked() {
-                        *event = Some(TreeEvent::Action(action, id.clone()));
-                    }
-                }
+                })
             });
         };
         if kid.kids.is_empty() {
