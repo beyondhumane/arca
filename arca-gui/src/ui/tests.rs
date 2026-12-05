@@ -949,3 +949,200 @@ fn a_menu_taller_than_the_window_scrolls_inside_it() {
         "{rect:?} leaves the window"
     );
 }
+
+fn chord(spec: &str) -> super::keymap::Chord {
+    super::keymap::Chord::parse(spec).unwrap()
+}
+
+fn command_index(shortcut: Shortcut) -> usize {
+    super::keymap::COMMANDS
+        .iter()
+        .position(|command| command.shortcut == shortcut)
+        .unwrap()
+}
+
+#[test]
+fn the_keys_arca_comes_with_are_each_given_once_and_can_all_be_given() {
+    let map = super::keymap::Keymap::default();
+    let mut seen = std::collections::HashSet::new();
+    for (index, command) in super::keymap::COMMANDS.iter().enumerate() {
+        assert_eq!(
+            map.chords(index).len(),
+            command.defaults.len(),
+            "{}",
+            command.id
+        );
+        for held in map.chords(index) {
+            assert!(seen.insert(*held), "{} twice", held.spec());
+            assert_eq!(super::keymap::refusal(*held), None, "{}", held.spec());
+            assert_eq!(super::keymap::Chord::parse(&held.spec()), Some(*held));
+        }
+    }
+    let ids: std::collections::HashSet<_> = super::keymap::COMMANDS
+        .iter()
+        .map(|command| command.id)
+        .collect();
+    assert_eq!(ids.len(), super::keymap::COMMANDS.len());
+}
+
+#[test]
+fn a_command_given_new_keys_answers_to_them_and_not_the_old_ones() {
+    let mut map = super::keymap::Keymap::default();
+    let open = command_index(Shortcut::Open);
+    assert_eq!(map.bind(open, chord("ctrl-shift-o")), None);
+    assert_eq!(
+        map.command_for(chord("ctrl-shift-o"), false),
+        Some(Shortcut::Open)
+    );
+    assert_eq!(map.command_for(chord("ctrl-o"), false), None);
+    assert!(!map.is_default(open));
+    map.reset(open);
+    assert!(map.is_default(open));
+    assert_eq!(
+        map.command_for(chord("ctrl-o"), false),
+        Some(Shortcut::Open)
+    );
+}
+
+#[test]
+fn keys_taken_from_another_command_leave_it_and_say_which_it_was() {
+    let mut map = super::keymap::Keymap::default();
+    let open = command_index(Shortcut::Open);
+    let compress = command_index(Shortcut::Compress);
+    assert_eq!(map.bind(open, chord("ctrl-n")), Some(compress));
+    assert!(map.chords(compress).is_empty());
+    assert_eq!(
+        map.command_for(chord("ctrl-n"), false),
+        Some(Shortcut::Open)
+    );
+    // Putting a command's own keys back takes them from whoever had them.
+    map.reset(compress);
+    assert_eq!(
+        map.command_for(chord("ctrl-n"), false),
+        Some(Shortcut::Compress)
+    );
+    assert!(map.chords(open).is_empty());
+}
+
+#[test]
+fn keys_kept_for_typing_moving_and_the_system_cannot_be_given() {
+    use super::keymap::{refusal, Refusal};
+    for spec in ["ctrl-alt-o", "ctrl-alt-e", "ctrl-shift-alt-q"] {
+        assert_eq!(refusal(chord(spec)), Some(Refusal::AltGr), "{spec}");
+    }
+    for spec in [
+        "a",
+        "shift-a",
+        "enter",
+        "space",
+        "escape",
+        "delete",
+        "shift-delete",
+        "up",
+        "tab",
+        "ctrl-c",
+        "ctrl-x",
+        "ctrl-v",
+        "ctrl-a",
+        "ctrl-1",
+        "ctrl-9",
+        "ctrl-plus",
+        "ctrl-minus",
+        "ctrl-0",
+        "alt-f4",
+        "alt-space",
+        "alt-tab",
+    ] {
+        assert_eq!(refusal(chord(spec)), Some(Refusal::Reserved), "{spec}");
+    }
+    for spec in [
+        "f6",
+        "shift-f6",
+        "ctrl-shift-o",
+        "alt-q",
+        "ctrl-j",
+        "ctrl-shift-c",
+    ] {
+        assert_eq!(refusal(chord(spec)), None, "{spec}");
+    }
+}
+
+#[test]
+fn a_key_without_ctrl_or_alt_given_to_a_command_stays_quiet_in_a_text_box() {
+    let mut map = super::keymap::Keymap::default();
+    let refresh = command_index(Shortcut::Refresh);
+    map.bind(refresh, chord("f6"));
+    assert_eq!(map.command_for(chord("f6"), false), Some(Shortcut::Refresh));
+    assert_eq!(map.command_for(chord("f6"), true), None);
+    map.bind(refresh, chord("alt-q"));
+    assert_eq!(
+        map.command_for(chord("alt-q"), true),
+        Some(Shortcut::Refresh)
+    );
+    map.bind(refresh, chord("ctrl-shift-z"));
+    assert_eq!(map.command_for(chord("ctrl-shift-z"), true), None);
+}
+
+#[test]
+fn changed_keys_survive_gui_conf_and_only_the_changes_are_written() {
+    let mut map = super::keymap::Keymap::default();
+    map.bind(command_index(Shortcut::Open), chord("f6"));
+    map.clear(command_index(Shortcut::Test));
+    map.bind(command_index(Shortcut::ToggleFolders), chord("ctrl-b"));
+    let settings = crate::settings::Settings {
+        keys: map.overrides(),
+        ..Default::default()
+    };
+    let text = settings.text();
+    assert!(text.contains("key.open = f6\n"), "{text}");
+    assert!(text.contains("key.test = none\n"), "{text}");
+    assert!(text.contains("key.folders = ctrl-b\n"), "{text}");
+    assert!(!text.contains("key.compress"), "{text}");
+    let back = crate::settings::Settings::parse(&text);
+    assert_eq!(super::keymap::Keymap::from_overrides(&back.keys), map);
+    assert!(super::keymap::Keymap::default().overrides().is_empty());
+}
+
+#[test]
+fn a_gui_conf_written_by_hand_cannot_break_the_keys() {
+    let back = crate::settings::Settings::parse(
+        "key.no_such_command = ctrl-q\nkey.open = ctrl-alt-o\nkey.compress = ctrl-nonsense\nkey.view = f6, alt-q\nkey.refresh = ctrl-o\n",
+    );
+    let map = super::keymap::Keymap::from_overrides(&back.keys);
+    assert_eq!(
+        map.command_for(chord("ctrl-n"), false),
+        Some(Shortcut::Compress)
+    );
+    assert_eq!(map.command_for(chord("f6"), false), Some(Shortcut::View));
+    assert_eq!(map.command_for(chord("alt-q"), false), Some(Shortcut::View));
+    assert_eq!(map.command_for(chord("f3"), false), None);
+    // A key given in gui.conf wins over the command that had it out of the box.
+    assert_eq!(
+        map.command_for(chord("ctrl-o"), false),
+        Some(Shortcut::Refresh)
+    );
+    assert!(map.chords(command_index(Shortcut::Open)).is_empty());
+}
+
+#[test]
+fn menus_and_the_table_of_keys_show_the_keys_a_command_has_now() {
+    let s = crate::i18n::strings(super::Lang::En);
+    let mut map = super::keymap::Keymap::default();
+    assert_eq!(map.label_for("ctrl-o", s), "Ctrl+O");
+    assert_eq!(map.label_for("ctrl-v", s), "Ctrl+V");
+    map.bind(command_index(Shortcut::Open), chord("f6"));
+    assert_eq!(map.label_for("ctrl-o", s), "F6");
+    let [commands, fixed] = super::dialogs::shortcut_rows(&map, s);
+    assert!(commands.contains(&(vec!["F6".to_string()], s.open)));
+    assert!(fixed
+        .iter()
+        .any(|(keys, what)| keys == &["Ctrl+C"] && *what == s.copy_word));
+    map.clear(command_index(Shortcut::Open));
+    assert_eq!(map.label_for("ctrl-o", s), "");
+    let [commands, _] = super::dialogs::shortcut_rows(&map, s);
+    assert!(commands.iter().all(|(_, what)| *what != s.open));
+    assert_eq!(
+        super::keymap::Keymap::default().label_for("ctrl-comma", s),
+        "Ctrl+,"
+    );
+}

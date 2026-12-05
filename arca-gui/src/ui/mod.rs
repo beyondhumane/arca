@@ -8,6 +8,7 @@ mod hashes;
 mod header;
 mod highlight;
 mod jobs;
+mod keymap;
 mod layout;
 mod passwords;
 mod pathbar;
@@ -310,6 +311,11 @@ pub(crate) struct Shell {
     // first entry, so the arrows and Enter work the menu and not the list.
     focus_menu: bool,
     search: Option<search::Search>,
+    keymap: keymap::Keymap,
+    // The command in Settings waiting for its new keys, and what the last
+    // change of keys has to say.
+    capturing: Option<usize>,
+    key_notice: Option<String>,
     decorated: bool,
     passwords: passwords::PasswordsPage,
 }
@@ -328,6 +334,8 @@ impl Shell {
         theme::install(ctx, &controller.state.settings, &library);
         let look = look_of(&controller.state.settings);
         let settings_now = controller.state.settings.title_bar;
+        let keymap = keymap::Keymap::from_overrides(&controller.state.settings.keys);
+        keymap::publish(ctx, &keymap);
         egui_extras::install_image_loaders(ctx);
         Self {
             filter_value: controller.state.active_pane().filter.clone(),
@@ -399,6 +407,9 @@ impl Shell {
             cursor_row: None,
             focus_menu: false,
             search: None,
+            keymap,
+            capturing: None,
+            key_notice: None,
             decorated: system_title_bar(&settings_now),
             passwords: Default::default(),
         }
@@ -1710,6 +1721,11 @@ impl Shell {
             self.keyboard_drove = false;
         }
         let events = ctx.input(|input| input.events.clone());
+        let events = if self.capturing.is_some() {
+            self.capture_keys(ctx, events)
+        } else {
+            events
+        };
         for event in events {
             match event {
                 egui::Event::Key {
@@ -1877,7 +1893,86 @@ impl Shell {
             && self.modal_kind().is_none()
     }
 
+    /// While a command in Settings waits for its keys, every key goes to it
+    /// and nothing else sees one: not the command it is bound to now, nor
+    /// the Esc that would close Settings.
+    fn capture_keys(&mut self, ctx: &egui::Context, events: Vec<egui::Event>) -> Vec<egui::Event> {
+        if !self.controller.state.show_settings {
+            self.capturing = None;
+            return events;
+        }
+        let keyish = |event: &egui::Event| {
+            matches!(
+                event,
+                egui::Event::Key { .. }
+                    | egui::Event::Text(_)
+                    | egui::Event::Copy
+                    | egui::Event::Cut
+                    | egui::Event::Paste(_)
+            )
+        };
+        ctx.input_mut(|input| input.events.retain(|event| !keyish(event)));
+        let mut rest = Vec::new();
+        for event in events {
+            match event {
+                egui::Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } => self.capture_key(key, modifiers),
+                event if keyish(&event) => {}
+                event => rest.push(event),
+            }
+        }
+        rest
+    }
+
+    fn capture_key(&mut self, key: egui::Key, modifiers: egui::Modifiers) {
+        let Some(index) = self.capturing else {
+            return;
+        };
+        let s = self.controller.s();
+        if key == egui::Key::Escape && modifiers.is_none() {
+            self.capturing = None;
+            return;
+        }
+        let chord = keymap::Chord::new(key, modifiers);
+        let label = chord.label(s);
+        match keymap::refusal(chord) {
+            Some(keymap::Refusal::AltGr) => {
+                self.key_notice = Some(s.keys_altgr.to_string());
+                return;
+            }
+            Some(keymap::Refusal::Reserved) => {
+                self.key_notice = Some(fill(s.keys_reserved, &[("keys", &label)]));
+                return;
+            }
+            None => {}
+        }
+        let loser = self.keymap.bind(index, chord);
+        self.capturing = None;
+        self.key_notice = loser.map(|loser| {
+            fill(
+                s.keys_moved,
+                &[
+                    ("keys", &label),
+                    ("command", keymap::COMMANDS[loser].label(s)),
+                ],
+            )
+        });
+        self.keys_changed();
+    }
+
+    fn keys_changed(&mut self) {
+        keymap::publish(&self.ctx, &self.keymap);
+        let overrides = self.keymap.overrides();
+        self.controller
+            .update_settings(|settings| settings.keys = overrides);
+    }
+
     fn key_down(&mut self, key: egui::Key, modifiers: egui::Modifiers) {
+        let chord = keymap::Chord::new(key, modifiers);
         if !modifiers.command && self.search_key(key, modifiers) {
             return;
         }
@@ -1889,7 +1984,8 @@ impl Shell {
             self.dialog = None;
             return;
         }
-        if modifiers.command && key == egui::Key::K && self.search.is_some() {
+        if self.search.is_some() && self.keymap.command_for(chord, false) == Some(Shortcut::Search)
+        {
             self.search = None;
             return;
         }
@@ -1904,15 +2000,6 @@ impl Shell {
                 return;
             }
         }
-        if modifiers.command && !modifiers.shift && key == egui::Key::F {
-            if self.panes_view() {
-                self.open_pane_filter(self.controller.state.browser.active);
-            } else {
-                self.filter_open = true;
-                self.focus_filter = true;
-            }
-            return;
-        }
         if modifiers.command && !typing {
             let step = match key {
                 egui::Key::Plus | egui::Key::Equals => Some(1.0),
@@ -1925,13 +2012,9 @@ impl Shell {
                 return;
             }
         }
-        if let Some(shortcut) = shortcut_for(
-            modifiers.command,
-            modifiers.shift,
-            modifiers.alt,
-            &name,
-            typing,
-        ) {
+        if let Some(shortcut) =
+            keymap::fixed_shortcut(chord, typing).or_else(|| self.keymap.command_for(chord, typing))
+        {
             self.shortcut(shortcut);
             return;
         }
@@ -1952,6 +2035,9 @@ impl Shell {
                     | Shortcut::View
                     | Shortcut::CloseTab
                     | Shortcut::TogglePreview
+                    | Shortcut::Filter
+                    | Shortcut::ToggleFolders
+                    | Shortcut::FullScreen
             )
         {
             return;
@@ -1996,6 +2082,25 @@ impl Shell {
                     settings.preview_visible = !settings.preview_visible
                 });
             }
+            Shortcut::Filter => {
+                if self.panes_view() {
+                    self.open_pane_filter(self.controller.state.browser.active);
+                } else {
+                    self.filter_open = true;
+                    self.focus_filter = true;
+                }
+            }
+            Shortcut::ToggleFolders => self.controller.update_settings(layout::toggle_sidebar),
+            Shortcut::ToggleHidden => {
+                let hidden = self.controller.state.settings.show_hidden;
+                self.controller.dispatch(AppAction::SetShowHidden(!hidden));
+            }
+            Shortcut::FullScreen => {
+                let full = self.ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+                self.ctx
+                    .send_viewport_cmd(egui::ViewportCommand::Fullscreen(!full));
+            }
+            Shortcut::Settings => self.controller.state.show_settings = true,
             Shortcut::Back => self.controller.dispatch(AppAction::Back),
             Shortcut::Forward => self.controller.dispatch(AppAction::Forward),
             Shortcut::EditPath => self.start_path_edit(),

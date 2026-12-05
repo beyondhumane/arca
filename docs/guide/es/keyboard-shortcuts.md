@@ -24,12 +24,13 @@ Las órdenes de lista actúan sobre el panel activo. Los campos de texto y los d
 | <kbd>Ctrl+C</kbd> <kbd>Ctrl+X</kbd> <kbd>Ctrl+V</kbd> | Copiar, cortar y pegar archivos, compartidos con el gestor de archivos del sistema en Windows y Linux |
 | <kbd>Ctrl+Mayús+C</kbd> | Copiar los nombres seleccionados como texto |
 | <kbd>Ctrl+F</kbd> | Mostrar y enfocar el filtro del panel activo |
+| <kbd>Ctrl+K</kbd> | Buscar dentro de archivos y carpetas |
 | <kbd>Ctrl+L</kbd> <kbd>Alt+D</kbd> <kbd>F4</kbd> | Escribir una ruta en la barra de ruta |
 | <kbd>F2</kbd> | Renombrar el archivo o la carpeta seleccionados, en el disco o en un archivo ZIP, TAR o 7z |
 | <kbd>F3</kbd> | Activar la vista previa integrada del archivo del cursor |
 | <kbd>Alt+T</kbd> | Comprobar el archivo |
 | <kbd>Ctrl+I</kbd> | Invertir la selección visible del panel activo |
-| <kbd>F5</kbd> | Volver a leer el archivo |
+| <kbd>F5</kbd> <kbd>Ctrl+R</kbd> | Volver a leer el archivo o la carpeta |
 | <kbd>Supr</kbd> | Confirmar la eliminación de entradas seleccionadas de un archivo ZIP, TAR o 7z |
 | <kbd>Ctrl+Z</kbd> | Deshacer la última modificación compatible |
 | <kbd>Alt+W</kbd> | Extraer aquí |
@@ -44,6 +45,9 @@ Las órdenes de lista actúan sobre el panel activo. Los campos de texto y los d
 | <kbd>+</kbd> <kbd>-</kbd> | Seleccionar o deseleccionar por máscara de nombre |
 | <kbd>Tab</kbd> <kbd>Mayús+Tab</kbd> | Mover el foco entre controles y paneles |
 | <kbd>Mayús+F10</kbd> | Abrir el menú de la fila del cursor, o el de la carpeta si no hay ninguna |
+| <kbd>Ctrl+H</kbd> | Mostrar u ocultar los archivos ocultos |
+| <kbd>F11</kbd> | Pantalla completa |
+| <kbd>Ctrl+,</kbd> | Ajustes |
 | <kbd>F1</kbd> | Ayuda de atajos |
 | <kbd>Esc</kbd> | Cerrar el diálogo o la edición en línea; si no, deshacer un corte pendiente y después quitar la selección |
 

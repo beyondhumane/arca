@@ -1,3 +1,4 @@
+use super::keymap::{Keymap, COMMANDS};
 use super::theme::{hex, mono_font, palette_of, text_font, text_size};
 use super::themes::{self, Theme};
 use super::widgets::*;
@@ -26,56 +27,56 @@ pub(crate) fn dialog_max_height(window: f32) -> f32 {
     (window - 96.0).max(160.0)
 }
 
-type ShortcutRow = (&'static [&'static str], &'static str);
+type ShortcutRow = (Vec<String>, &'static str);
 
-pub(crate) fn shortcut_rows(s: &'static Strings) -> [Vec<ShortcutRow>; 2] {
-    [
-        vec![
-            (&["ctrl-o"], s.open),
-            (&["ctrl-n"], s.compress),
-            (&["ctrl-e"], s.extract_all),
-            (&["alt-w"], s.extract_here),
-            (&["f3"], s.view_word),
-            (&["alt-t"], s.test_word),
-            (&["f5"], s.refresh_word),
-            (&["ctrl-f"], s.find_word),
-            (&["ctrl-z"], s.undo_word),
-            (&["ctrl-a"], s.select_all),
-            (&["ctrl-i"], s.invert_selection),
-            (&["escape"], s.clear_selection),
-            (&["space"], s.toggle_word),
-            (&["+", "-"], s.select_group),
-            (&["f2"], s.rename_word),
-            (&["delete"], s.delete_word),
-            (&["ctrl-shift-n"], s.new_folder),
-            (&["ctrl-d"], s.duplicate_word),
-            (&["alt-enter"], s.properties_word),
-            (&["alt-p"], s.preview_panel),
-            (&["ctrl-t"], s.new_tab),
-            (&["ctrl-w"], s.close_tab),
-            (&["ctrl-tab", "ctrl-shift-tab"], s.other_tab),
-        ],
-        vec![
-            (&["f1"], s.shortcuts_title),
-            (&["ctrl-c"], s.copy_word),
-            (&["ctrl-x"], s.cut_word),
-            (&["ctrl-v"], s.paste_word),
-            (&["ctrl-shift-c"], s.copy_names),
-            (&["ctrl-l", "alt-d", "f4"], s.edit_path),
-            (&["ctrl-k"], s.search_word),
-            (&["enter"], s.open_word),
-            (&["backspace", "left", "alt-up"], s.up),
-            (&["right"], s.enter_folder),
-            (&["alt-left"], s.back),
-            (&["alt-right"], s.forward),
-            (&["up", "down"], s.move_word),
-            (&["home", "end"], s.move_word),
-            (&["pageup", "pagedown"], s.move_word),
-            (&["tab"], s.focus_word),
-            (&["shift-f10"], s.context_menu),
-            (&["a"], s.jump_word),
-        ],
+/// The keys that do not change, as the second column of the table shows them.
+pub(crate) fn fixed_rows(s: &'static Strings) -> Vec<(&'static [&'static str], &'static str)> {
+    vec![
+        (&["ctrl-c"], s.copy_word),
+        (&["ctrl-x"], s.cut_word),
+        (&["ctrl-v"], s.paste_word),
+        (&["ctrl-a"], s.select_all),
+        (&["escape"], s.clear_selection),
+        (&["space"], s.toggle_word),
+        (&["+", "-"], s.select_group),
+        (&["delete"], s.delete_word),
+        (&["enter"], s.open_word),
+        (&["backspace", "left"], s.up),
+        (&["right"], s.enter_folder),
+        (&["up", "down"], s.move_word),
+        (&["home", "end"], s.move_word),
+        (&["pageup", "pagedown"], s.move_word),
+        (&["tab"], s.focus_word),
+        (&["a"], s.jump_word),
+        (&["ctrl-1", "ctrl-9"], s.go_to_tab),
+        (&["ctrl-plus", "ctrl-minus", "ctrl-0"], s.text_size_title),
     ]
+}
+
+/// The table of keys: the commands with whatever keys they have now, then the
+/// keys that cannot be changed.
+pub(crate) fn shortcut_rows(map: &Keymap, s: &'static Strings) -> [Vec<ShortcutRow>; 2] {
+    let commands = COMMANDS
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| !map.chords(*index).is_empty())
+        .map(|(index, command)| {
+            let keys = map
+                .chords(index)
+                .iter()
+                .map(|chord| chord.label(s))
+                .collect();
+            (keys, command.label(s))
+        })
+        .collect();
+    let fixed = fixed_rows(s)
+        .into_iter()
+        .map(|(keys, what)| {
+            let keys = keys.iter().map(|key| shortcut_label(key, s)).collect();
+            (keys, what)
+        })
+        .collect();
+    [commands, fixed]
 }
 
 pub(crate) fn keystroke(spec: &str, mac: bool, s: &'static Strings) -> String {
@@ -105,7 +106,12 @@ pub(crate) fn keystroke(spec: &str, mac: bool, s: &'static Strings) -> String {
             "end" => s.key_end.into(),
             "pageup" => s.key_page_up.into(),
             "pagedown" => s.key_page_down.into(),
-            other => other.to_uppercase(),
+            other => super::keymap::key_named(other)
+                .filter(|key| key.symbol_or_name().chars().count() == 1)
+                .map_or_else(
+                    || other.to_uppercase(),
+                    |key| key.symbol_or_name().to_string(),
+                ),
         })
         .collect();
     parts.join(if mac { "" } else { "+" })
@@ -118,10 +124,9 @@ pub(crate) fn shortcut_label(spec: &str, s: &'static Strings) -> String {
     keystroke(spec, cfg!(target_os = "macos"), s)
 }
 
-fn shortcuts_table(ui: &mut egui::Ui, s: &'static Strings) {
-    let mac = cfg!(target_os = "macos");
+fn shortcuts_table(ui: &mut egui::Ui, map: &Keymap, s: &'static Strings) {
     ui.columns(2, |columns| {
-        for (column, rows) in columns.iter_mut().zip(shortcut_rows(s)) {
+        for (column, rows) in columns.iter_mut().zip(shortcut_rows(map, s)) {
             egui::Grid::new(ui_id(column, "keys"))
                 .num_columns(2)
                 .min_col_width(120.0)
@@ -130,7 +135,7 @@ fn shortcuts_table(ui: &mut egui::Ui, s: &'static Strings) {
                     for (keys, what) in rows {
                         ui.horizontal(|ui| {
                             for key in keys {
-                                kbd(ui, &keystroke(key, mac, s));
+                                kbd(ui, &key);
                             }
                         });
                         ui.label(what);
@@ -230,7 +235,7 @@ impl Shell {
                         let s = self.controller.s();
                         heading(ui, s.shortcuts_title);
                         ui.add_space(8.0);
-                        shortcuts_table(ui, s);
+                        shortcuts_table(ui, &self.keymap, s);
                     }
                     ModalKind::NewFolder | ModalKind::Mask | ModalKind::Label => {
                         self.name_dialog(ui, kind)
@@ -1554,7 +1559,7 @@ impl Shell {
             SettingsSection::Passwords => self.settings_passwords(ui),
             SettingsSection::Appearance => self.settings_appearance(ui),
             SettingsSection::Views => self.settings_views(ui),
-            SettingsSection::Keybindings => shortcuts_table(ui, s),
+            SettingsSection::Keybindings => self.settings_keys(ui),
             SettingsSection::Updates => self.settings_updates(ui),
             SettingsSection::About => {
                 egui::Frame::new()
@@ -2154,6 +2159,95 @@ impl Shell {
                 ThemePreference::Light
             });
         }
+    }
+
+    fn settings_keys(&mut self, ui: &mut egui::Ui) {
+        let s = self.controller.s();
+        let p = palette_of(ui.ctx());
+        section_title(ui, s.keys_commands);
+        muted(ui, s.keys_hint);
+        if let Some(notice) = &self.key_notice {
+            ui.label(RichText::new(notice).color(hex(p.focus)));
+        }
+        ui.add_space(6.0);
+        let mut change = None;
+        let mut clear = None;
+        let mut reset = None;
+        egui::Grid::new("arca-keys-grid")
+            .num_columns(3)
+            .spacing([12.0, 6.0])
+            .show(ui, |ui| {
+                for (index, command) in COMMANDS.iter().enumerate() {
+                    ui.label(command.label(s));
+                    ui.horizontal(|ui| {
+                        if self.capturing == Some(index) {
+                            ui.label(RichText::new(s.keys_press).italics().color(hex(p.focus)));
+                        } else if self.keymap.chords(index).is_empty() {
+                            ui.label(RichText::new(s.keys_none).color(hex(p.muted)));
+                        } else {
+                            for chord in self.keymap.chords(index) {
+                                kbd(ui, &chord.label(s));
+                            }
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        if ui.small_button(s.keys_change).clicked() {
+                            change = Some(index);
+                        }
+                        let bound = !self.keymap.chords(index).is_empty();
+                        if ui
+                            .add_enabled(bound, egui::Button::new(s.keys_remove).small())
+                            .clicked()
+                        {
+                            clear = Some(index);
+                        }
+                        let moved = !self.keymap.is_default(index);
+                        if ui
+                            .add_enabled(moved, egui::Button::new(s.keys_reset).small())
+                            .clicked()
+                        {
+                            reset = Some(index);
+                        }
+                    });
+                    ui.end_row();
+                }
+            });
+        ui.add_space(8.0);
+        let untouched = (0..COMMANDS.len()).all(|index| self.keymap.is_default(index));
+        let reset_all = secondary_button(ui, s.keys_reset_all, !untouched).clicked();
+        if change.is_some() {
+            self.capturing = change;
+            self.key_notice = None;
+        } else if clear.is_some() || reset.is_some() || reset_all {
+            if let Some(index) = clear {
+                self.keymap.clear(index);
+            }
+            if let Some(index) = reset {
+                self.keymap.reset(index);
+            }
+            if reset_all {
+                self.keymap = Keymap::default();
+            }
+            self.capturing = None;
+            self.key_notice = None;
+            self.keys_changed();
+        }
+        ui.add_space(12.0);
+        section_title(ui, s.keys_fixed);
+        egui::Grid::new("arca-fixed-keys")
+            .num_columns(2)
+            .spacing([12.0, 6.0])
+            .show(ui, |ui| {
+                for (keys, what) in fixed_rows(s) {
+                    ui.horizontal(|ui| {
+                        for key in keys {
+                            kbd(ui, &shortcut_label(key, s));
+                        }
+                    });
+                    ui.label(what);
+                    ui.end_row();
+                }
+            });
     }
 
     fn settings_updates(&mut self, ui: &mut egui::Ui) {

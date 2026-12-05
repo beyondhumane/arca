@@ -342,7 +342,11 @@ impl Shell {
                     self.controller.state.show_settings = true;
                 }
                 let browsing = archive || self.controller.on_disk();
-                let search_tip = format!("{}  ({})", s.search_word, shortcut_label("ctrl-k", s));
+                let search_tip = format!(
+                    "{}  ({})",
+                    s.search_word,
+                    self.keymap.label_for("ctrl-k", s)
+                );
                 if icon_button(ui, icon::MAGNIFYING_GLASS, &search_tip, idle && browsing).clicked()
                 {
                     self.toggle_search();
@@ -405,7 +409,8 @@ impl Shell {
                     } else {
                         self.filter_open || filtering
                     };
-                    let find_tip = format!("{}  ({})", s.find_word, shortcut_label("ctrl-f", s));
+                    let find_tip =
+                        format!("{}  ({})", s.find_word, self.keymap.label_for("ctrl-f", s));
                     let (_, find) = sides(
                         ui,
                         |ui| {
@@ -570,7 +575,7 @@ impl Shell {
                     .on_hover_text(format!(
                         "{}  ({})",
                         s.edit_path,
-                        shortcut_label("ctrl-l", s)
+                        self.keymap.label_for("ctrl-l", s)
                     ))
                     .clicked();
             }
@@ -595,7 +600,15 @@ impl Shell {
         ui.menu_button(super::theme::icon_text(icon::DOTS_THREE).size(16.0), |ui| {
             super::widgets::fitted(ui, |ui| {
                 let can_tab = self.controller.can_change_tab() && !self.controller.state.one_shot;
-                if menu_entry(ui, icon::TABS, s.new_tab, "ctrl-t", can_tab).clicked() {
+                if menu_entry(
+                    ui,
+                    icon::TABS,
+                    s.new_tab,
+                    &self.keymap.label_for("ctrl-t", s),
+                    can_tab,
+                )
+                .clicked()
+                {
                     self.new_tab(None);
                     ui.close();
                 }
@@ -631,7 +644,8 @@ impl Shell {
                 if ui
                     .add_enabled(
                         undo,
-                        egui::Button::new(s.undo_word).shortcut_text(shortcut_label("ctrl-z", s)),
+                        egui::Button::new(s.undo_word)
+                            .shortcut_text(self.keymap.label_for("ctrl-z", s)),
                     )
                     .clicked()
                 {
@@ -692,7 +706,7 @@ impl Shell {
                     .add_enabled(
                         idle && browsing,
                         egui::Button::new(s.invert_selection)
-                            .shortcut_text(shortcut_label("ctrl-i", s)),
+                            .shortcut_text(self.keymap.label_for("ctrl-i", s)),
                     )
                     .clicked()
                 {
@@ -779,7 +793,8 @@ impl Shell {
                 }
                 if ui
                     .add(
-                        egui::Button::new(s.shortcuts_title).shortcut_text(shortcut_label("f1", s)),
+                        egui::Button::new(s.shortcuts_title)
+                            .shortcut_text(self.keymap.label_for("f1", s)),
                     )
                     .clicked()
                 {
@@ -899,8 +914,12 @@ impl Shell {
                         ("ctrl-f", s.find_word),
                         ("f3", s.view_word),
                     ] {
+                        let keys = self.keymap.label_for(keys, s);
+                        if keys.is_empty() {
+                            continue;
+                        }
                         ui.label(RichText::new(what).small().color(hex(p.muted)));
-                        kbd(ui, &shortcut_label(keys, s));
+                        kbd(ui, &keys);
                     }
                 }
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {

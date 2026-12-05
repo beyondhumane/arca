@@ -498,13 +498,19 @@ pub(crate) enum Shortcut {
     CycleTab(bool),
     /// Counted from 0; `usize::MAX` is the last one, as Ctrl+9 is in a browser.
     GoToTab(usize),
+    Filter,
+    ToggleFolders,
+    ToggleHidden,
+    FullScreen,
+    Settings,
 }
 
-/// Reading a key press, with no state and no side effects, so the table of
-/// shortcuts can be checked without a window.
+/// Reading a key press against the keys Arca comes with, with no state and
+/// no side effects, so the table can be checked without a window.
 ///
-/// `typing` only silences the keys that carry no modifier: F5 inside a filter
-/// box is a key, but Ctrl+O is never text.
+/// `typing` silences the keys a text box keeps: F5 inside a filter box is a
+/// key, but Ctrl+O is never text.
+#[cfg(test)]
 pub(crate) fn shortcut_for(
     secondary: bool,
     shift: bool,
@@ -512,71 +518,14 @@ pub(crate) fn shortcut_for(
     key: &str,
     typing: bool,
 ) -> Option<Shortcut> {
-    // The ones the Explorer has taught everybody (Ctrl+Shift+N, Alt+Enter,
-    // Alt+Up, Alt+D, F4, Ctrl+T, Ctrl+W, Ctrl+Tab, Alt+P) mean here what they mean there.
-    if secondary && shift {
-        return match key {
-            "c" => Some(Shortcut::CopyNames),
-            "n" => Some(Shortcut::NewFolder),
-            "tab" => Some(Shortcut::CycleTab(false)),
-            _ => None,
-        };
-    }
-    if secondary {
-        return match key {
-            "o" => Some(Shortcut::Open),
-            "n" => Some(Shortcut::Compress),
-            "e" => Some(Shortcut::ExtractAll),
-            "t" => Some(Shortcut::NewTab),
-            "tab" | "pagedown" => Some(Shortcut::CycleTab(true)),
-            "pageup" => Some(Shortcut::CycleTab(false)),
-            "9" => Some(Shortcut::GoToTab(usize::MAX)),
-            digit @ ("1" | "2" | "3" | "4" | "5" | "6" | "7" | "8") => {
-                Some(Shortcut::GoToTab(digit.parse::<usize>().ok()? - 1))
-            }
-            "l" => Some(Shortcut::EditPath),
-            "k" => Some(Shortcut::Search),
-            "i" => Some(Shortcut::Invert),
-            "w" => Some(Shortcut::CloseTab),
-            "z" if !typing => Some(Shortcut::Undo),
-            "d" if !typing => Some(Shortcut::Duplicate),
-            _ => None,
-        };
-    }
-    if alt {
-        return match key {
-            "w" => Some(Shortcut::ExtractHere),
-            "t" => Some(Shortcut::Test),
-            "d" => Some(Shortcut::EditPath),
-            "p" => Some(Shortcut::TogglePreview),
-            "enter" if !typing => Some(Shortcut::Properties),
-            "up" | "arrowup" if !typing => Some(Shortcut::Up),
-            "left" | "arrowleft" if !typing => Some(Shortcut::Back),
-            "right" | "arrowright" if !typing => Some(Shortcut::Forward),
-            _ => None,
-        };
-    }
-    if shift && !secondary && !alt && key == "f10" && !typing {
-        return Some(Shortcut::ContextMenu);
-    }
-    if typing {
-        return None;
-    }
-    match key {
-        "f1" => Some(Shortcut::Shortcuts),
-        "f2" => Some(Shortcut::Rename),
-        "f3" => Some(Shortcut::View),
-        "f4" => Some(Shortcut::EditPath),
-        "f5" => Some(Shortcut::Refresh),
-        "escape" => Some(Shortcut::ClearSelection),
-        // The keypad plus and minus, where WinRAR has kept picking a group by
-        // name since before there were menus to put it in. Its third one, the
-        // keypad star for inverting, cannot be told from any other asterisk by
-        // a toolkit, so that one stays on Ctrl+I alone.
-        "+" | "plus" | "add" => Some(Shortcut::PickGroup(true)),
-        "-" | "minus" | "subtract" => Some(Shortcut::PickGroup(false)),
-        _ => None,
-    }
+    let chord = super::keymap::Chord {
+        ctrl: secondary,
+        shift,
+        alt,
+        key: super::keymap::key_named(key)?,
+    };
+    super::keymap::fixed_shortcut(chord, typing)
+        .or_else(|| super::keymap::Keymap::default().command_for(chord, typing))
 }
 
 pub(crate) fn background_event_allowed(modal: bool, native_picker: bool) -> bool {

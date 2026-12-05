@@ -151,6 +151,8 @@ pub(crate) struct Settings {
     pub(crate) last_folder: Option<String>,
     pub(crate) pinned: Vec<String>,
     pub(crate) show_hidden: bool,
+    // The keys changed in Settings, by command; `none` leaves one without any.
+    pub(crate) keys: std::collections::BTreeMap<String, String>,
     // How wide each column is: the name first, then the ones that can be
     // turned off, in the order of `Columns::ALL`. A column keeps its width
     // while it is off, so turning one back on does not lose how it was set.
@@ -213,6 +215,7 @@ impl Default for Settings {
             last_folder: None,
             pinned: Vec::new(),
             show_hidden: false,
+            keys: Default::default(),
             widths: Settings::default_widths(),
             sidebar: SIDEBAR_WIDE.min(200.0).clamp(SIDEBAR_LEAST, SIDEBAR_MOST),
         }
@@ -394,6 +397,9 @@ impl Settings {
                         s.sidebar = width;
                     }
                 }
+                (k, v) if k.starts_with("key.") && !v.is_empty() => {
+                    s.keys.insert(k["key.".len()..].to_string(), v.to_string());
+                }
                 _ => {}
             }
         }
@@ -513,6 +519,9 @@ impl Settings {
             out.push_str(&format!("last_folder = {path}\n"));
         }
         out.push_str(&format!("show_hidden = {}\n", yes(self.show_hidden)));
+        for (id, keys) in &self.keys {
+            out.push_str(&format!("key.{id} = {keys}\n"));
+        }
         out
     }
 

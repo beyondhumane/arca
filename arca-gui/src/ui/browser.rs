@@ -1246,7 +1246,7 @@ impl Shell {
                 RowAction::CopyNames if on_disk => s.copy_name,
                 _ => label,
             };
-            let keys = super::dialogs::shortcut_label(
+            let keys = self.keymap.label_for(
                 if on_disk && action == RowAction::Delete {
                     "shift-delete"
                 } else {
