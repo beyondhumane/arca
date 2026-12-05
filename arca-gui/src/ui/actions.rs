@@ -566,6 +566,7 @@ pub(crate) fn apply_startup(controller: &mut AppController, startup: Startup) {
     // closes when it is done; one opened to browse stays.
     controller.state.one_shot = !matches!(startup, Startup::Browse(_));
     match startup {
+        Startup::Browse(Some(path)) if path.is_dir() => controller.browse_disk(&path),
         Startup::Browse(Some(path)) => controller.open(path),
         Startup::Browse(None) => controller.start_browsing(),
         Startup::Run(job) => controller.run_job(job),
