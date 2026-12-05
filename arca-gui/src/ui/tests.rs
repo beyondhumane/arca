@@ -402,7 +402,9 @@ fn history_shortcuts_yield_to_text_editing() {
 fn the_explorer_shortcuts_mean_what_they_mean_there() {
     let cases = [
         (true, true, false, "n", Shortcut::NewFolder),
-        (true, false, false, "w", Shortcut::CloseWindow),
+        (true, false, false, "w", Shortcut::CloseTab),
+        (true, false, false, "t", Shortcut::NewTab),
+        (false, false, true, "t", Shortcut::Test),
         (true, false, false, "d", Shortcut::Duplicate),
         (false, false, true, "enter", Shortcut::Properties),
         (false, false, true, "up", Shortcut::Up),
@@ -848,4 +850,43 @@ fn f2_renames_the_selection_and_not_just_the_cursor() {
 
     let everything = |_: &crate::Row| true;
     assert!(rename_target(&rows, Some(0), everything).is_none());
+}
+
+#[test]
+fn tabs_are_moved_through_the_way_a_browser_and_the_explorer_do() {
+    let cases = [
+        (true, false, "tab", Shortcut::CycleTab(true)),
+        (true, true, "tab", Shortcut::CycleTab(false)),
+        (true, false, "pagedown", Shortcut::CycleTab(true)),
+        (true, false, "pageup", Shortcut::CycleTab(false)),
+        (true, false, "1", Shortcut::GoToTab(0)),
+        (true, false, "8", Shortcut::GoToTab(7)),
+        (true, false, "9", Shortcut::GoToTab(usize::MAX)),
+    ];
+    for (ctrl, shift, key, action) in cases {
+        assert_eq!(
+            shortcut_for(ctrl, shift, false, key, false),
+            Some(action),
+            "{key}"
+        );
+        assert_eq!(
+            shortcut_for(ctrl, shift, false, key, true),
+            Some(action),
+            "{key} while typing"
+        );
+    }
+    assert_eq!(shortcut_for(false, false, false, "1", false), None);
+    assert_eq!(shortcut_for(true, false, false, "0", false), None);
+}
+
+#[test]
+fn tabs_share_the_strip_and_scroll_once_they_would_get_too_narrow() {
+    use super::tabs::{tab_slot, tab_width};
+    assert_eq!(tab_width(1000.0, 2), 220.0);
+    assert_eq!(tab_width(600.0, 4), 150.0);
+    assert_eq!(tab_width(600.0, 20), 110.0);
+    assert_eq!(tab_slot(5.0, 0.0, 100.0, 3), 0);
+    assert_eq!(tab_slot(150.0, 0.0, 100.0, 3), 1);
+    assert_eq!(tab_slot(900.0, 0.0, 100.0, 3), 2);
+    assert_eq!(tab_slot(-40.0, 0.0, 100.0, 3), 0);
 }

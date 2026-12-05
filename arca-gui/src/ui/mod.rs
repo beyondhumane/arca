@@ -15,6 +15,7 @@ mod preview;
 mod repair;
 mod search;
 mod sidebar;
+mod tabs;
 #[cfg(test)]
 mod tests;
 mod theme;
@@ -1370,6 +1371,11 @@ impl Shell {
                     self.controller.open_in_pane(&row.path);
                 }
             }
+            RowAction::OpenInNewTab => {
+                if let Some(row) = row.filter(|row| !row.up) {
+                    self.new_tab(Some(disk_path(&row.path)));
+                }
+            }
             RowAction::Pin => match row {
                 Some(row) if row.is_dir && !row.up => {
                     self.controller
@@ -1924,7 +1930,7 @@ impl Shell {
                     | Shortcut::Back
                     | Shortcut::Forward
                     | Shortcut::View
-                    | Shortcut::CloseWindow
+                    | Shortcut::CloseTab
                     | Shortcut::TogglePreview
             )
         {
@@ -1947,7 +1953,24 @@ impl Shell {
                     self.controller.dispatch(AppAction::Up);
                 }
             }
-            Shortcut::CloseWindow => self.ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            Shortcut::CloseTab => {
+                if self.controller.tab_count() < 2 {
+                    self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                } else {
+                    let tab = self.controller.active_tab();
+                    self.close_tab(tab);
+                }
+            }
+            Shortcut::NewTab => self.new_tab(None),
+            Shortcut::CycleTab(forward) => {
+                if self.controller.cycle_tab(forward) {
+                    self.tab_changed();
+                }
+            }
+            Shortcut::GoToTab(tab) => {
+                let last = self.controller.tab_count() - 1;
+                self.switch_tab(tab.min(last));
+            }
             Shortcut::TogglePreview => {
                 self.controller.update_settings(|settings| {
                     settings.preview_visible = !settings.preview_visible
@@ -2379,4 +2402,47 @@ pub(crate) fn cursor_step(key: &str, current: Option<usize>, last: usize) -> Opt
 
 fn key_menu_id() -> egui::Id {
     egui::Id::new("arca-key-menu")
+}
+
+impl Shell {
+    /// Puts away what the window held for the list that was in front: a name
+    /// half typed, a filter row, a preview. The new tab's own filter comes
+    /// back with it.
+    fn tab_changed(&mut self) {
+        self.cancel_rename();
+        self.rename_value.clear();
+        self.focus_rename = false;
+        self.pane_filter = None;
+        self.filter_open = !self.controller.state.active_pane().filter.is_empty();
+        self.filter_value = self.controller.state.active_pane().filter.clone();
+        self.focus_filter = false;
+        self.search = None;
+        self.path_edit = None;
+        self.peek = None;
+        self.marquee = None;
+        self.texture = None;
+        self.preview_password.clear();
+        self.properties = None;
+        self.properties_job = None;
+        self.scroll_to_cursor = true;
+    }
+
+    pub(super) fn switch_tab(&mut self, tab: usize) {
+        if self.controller.switch_tab(tab) {
+            self.tab_changed();
+        }
+    }
+
+    pub(super) fn new_tab(&mut self, target: Option<PathBuf>) {
+        if self.controller.new_tab(target) {
+            self.tab_changed();
+        }
+    }
+
+    pub(super) fn close_tab(&mut self, tab: usize) {
+        let front = tab == self.controller.active_tab();
+        if self.controller.close_tab(tab) && front {
+            self.tab_changed();
+        }
+    }
 }

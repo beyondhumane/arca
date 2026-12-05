@@ -308,6 +308,7 @@ impl Shell {
         if own_bar {
             self.title_grip(ui);
         }
+        self.tab_strip(ui);
         ui.horizontal(|ui| {
             if icon_button(ui, icon::SIDEBAR_SIMPLE, s.folder_tree, true).clicked() {
                 self.controller.update_settings(toggle_sidebar);
@@ -573,6 +574,12 @@ impl Shell {
         let writable = self.controller.writable();
         let on_disk = self.controller.on_disk();
         ui.menu_button(super::theme::icon_text(icon::DOTS_THREE).size(16.0), |ui| {
+            let can_tab = self.controller.can_change_tab() && !self.controller.state.one_shot;
+            if menu_entry(ui, icon::TABS, s.new_tab, "ctrl-t", can_tab).clicked() {
+                self.new_tab(None);
+                ui.close();
+            }
+            ui.separator();
             if let Some(release) = &self.controller.state.update {
                 let label = fill(s.update_ready, &[("version", &release.tag)]);
                 if ui.button(label).clicked() {

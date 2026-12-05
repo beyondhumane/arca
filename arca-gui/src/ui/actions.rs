@@ -7,6 +7,7 @@ pub(crate) enum RowAction {
     NewFolderWith,
     Open,
     OpenInPane,
+    OpenInNewTab,
     OpenWith,
     ExtractSelection,
     ExtractHere,
@@ -38,10 +39,11 @@ pub(crate) enum RowAction {
 }
 
 impl RowAction {
-    pub(crate) const ALL: [RowAction; 31] = [
+    pub(crate) const ALL: [RowAction; 32] = [
         RowAction::NewFolderWith,
         RowAction::Open,
         RowAction::OpenInPane,
+        RowAction::OpenInNewTab,
         RowAction::OpenWith,
         RowAction::ExtractSelection,
         RowAction::ExtractHere,
@@ -147,6 +149,7 @@ impl RowAction {
             RowAction::Properties => (s.properties_word, "alt-enter"),
             RowAction::Trash => (s.trash_word, "delete"),
             RowAction::OpenInPane => (s.open_in_pane, ""),
+            RowAction::OpenInNewTab => (s.open_in_new_tab, ""),
             RowAction::ExtractSelection => (s.extract_selected, ""),
             RowAction::ExtractHere => (s.extract_here, "alt-w"),
             RowAction::TestSelection => (s.test_selection, ""),
@@ -164,7 +167,7 @@ impl RowAction {
             RowAction::CopyPath => (s.copy_path, ""),
             RowAction::Pin => (s.pin_word, ""),
             RowAction::ExtractAll => (s.extract_all, "ctrl-e"),
-            RowAction::TestArchive => (s.test_word, "ctrl-t"),
+            RowAction::TestArchive => (s.test_word, "alt-t"),
             RowAction::Compare => (s.compare_with, ""),
             RowAction::CompareFolder => (s.compare_with_folder, ""),
             RowAction::Comment => (s.comment_action, ""),
@@ -185,6 +188,7 @@ impl RowAction {
             RowAction::Properties => icon::INFO,
             RowAction::Trash => icon::TRASH_SIMPLE,
             RowAction::OpenInPane => icon::COLUMNS_PLUS_RIGHT,
+            RowAction::OpenInNewTab => icon::TABS,
             RowAction::ExtractSelection | RowAction::ExtractAll => icon::EXPORT,
             RowAction::ExtractHere => icon::DOWNLOAD_SIMPLE,
             RowAction::TestSelection | RowAction::TestArchive => icon::CHECK_CIRCLE,
@@ -273,6 +277,7 @@ impl RowAction {
             !matches!(
                 self,
                 Self::Compress
+                    | Self::OpenInNewTab
                     | Self::CopyPath
                     | Self::Pin
                     | Self::OpenWith
@@ -486,9 +491,13 @@ pub(crate) enum Shortcut {
     Properties,
     NewFolder,
     Up,
-    CloseWindow,
+    CloseTab,
     TogglePreview,
     Duplicate,
+    NewTab,
+    CycleTab(bool),
+    /// Counted from 0; `usize::MAX` is the last one, as Ctrl+9 is in a browser.
+    GoToTab(usize),
 }
 
 /// Reading a key press, with no state and no side effects, so the table of
@@ -504,11 +513,12 @@ pub(crate) fn shortcut_for(
     typing: bool,
 ) -> Option<Shortcut> {
     // The ones the Explorer has taught everybody (Ctrl+Shift+N, Alt+Enter,
-    // Alt+Up, Alt+D, F4, Ctrl+W, Alt+P) mean here what they mean there.
+    // Alt+Up, Alt+D, F4, Ctrl+T, Ctrl+W, Ctrl+Tab, Alt+P) mean here what they mean there.
     if secondary && shift {
         return match key {
             "c" => Some(Shortcut::CopyNames),
             "n" => Some(Shortcut::NewFolder),
+            "tab" => Some(Shortcut::CycleTab(false)),
             _ => None,
         };
     }
@@ -517,11 +527,17 @@ pub(crate) fn shortcut_for(
             "o" => Some(Shortcut::Open),
             "n" => Some(Shortcut::Compress),
             "e" => Some(Shortcut::ExtractAll),
-            "t" => Some(Shortcut::Test),
+            "t" => Some(Shortcut::NewTab),
+            "tab" | "pagedown" => Some(Shortcut::CycleTab(true)),
+            "pageup" => Some(Shortcut::CycleTab(false)),
+            "9" => Some(Shortcut::GoToTab(usize::MAX)),
+            digit @ ("1" | "2" | "3" | "4" | "5" | "6" | "7" | "8") => {
+                Some(Shortcut::GoToTab(digit.parse::<usize>().ok()? - 1))
+            }
             "l" => Some(Shortcut::EditPath),
             "k" => Some(Shortcut::Search),
             "i" => Some(Shortcut::Invert),
-            "w" => Some(Shortcut::CloseWindow),
+            "w" => Some(Shortcut::CloseTab),
             "z" if !typing => Some(Shortcut::Undo),
             "d" if !typing => Some(Shortcut::Duplicate),
             _ => None,
@@ -530,6 +546,7 @@ pub(crate) fn shortcut_for(
     if alt {
         return match key {
             "w" => Some(Shortcut::ExtractHere),
+            "t" => Some(Shortcut::Test),
             "d" => Some(Shortcut::EditPath),
             "p" => Some(Shortcut::TogglePreview),
             "enter" if !typing => Some(Shortcut::Properties),

@@ -27,7 +27,7 @@ Las órdenes de lista actúan sobre el panel activo. Los campos de texto y los d
 | <kbd>Ctrl+L</kbd> <kbd>Alt+D</kbd> <kbd>F4</kbd> | Escribir una ruta en la barra de ruta |
 | <kbd>F2</kbd> | Renombrar el archivo o la carpeta seleccionados, en el disco o en un archivo ZIP, TAR o 7z |
 | <kbd>F3</kbd> | Activar la vista previa integrada del archivo del cursor |
-| <kbd>Ctrl+T</kbd> | Comprobar el archivo |
+| <kbd>Alt+T</kbd> | Comprobar el archivo |
 | <kbd>Ctrl+I</kbd> | Invertir la selección visible del panel activo |
 | <kbd>F5</kbd> | Volver a leer el archivo |
 | <kbd>Supr</kbd> | Confirmar la eliminación de entradas seleccionadas de un archivo ZIP, TAR o 7z |
@@ -37,7 +37,10 @@ Las órdenes de lista actúan sobre el panel activo. Los campos de texto y los d
 | <kbd>Ctrl+D</kbd> | Duplicar los archivos y carpetas seleccionados (en el disco) |
 | <kbd>Alt+Intro</kbd> | Propiedades de la fila del cursor, o de la carpeta si no hay ninguna (en el disco) |
 | <kbd>Alt+P</kbd> | Mostrar u ocultar el panel de vista previa |
-| <kbd>Ctrl+W</kbd> | Cerrar la ventana |
+| <kbd>Ctrl+T</kbd> | Abrir una pestaña nueva en la carpeta actual |
+| <kbd>Ctrl+W</kbd> | Cerrar la pestaña, o la ventana si es la única |
+| <kbd>Ctrl+Tab</kbd> <kbd>Ctrl+Mayús+Tab</kbd> <kbd>Ctrl+AvPág</kbd> <kbd>Ctrl+RePág</kbd> | Pestaña siguiente o anterior |
+| <kbd>Ctrl+1</kbd>…<kbd>Ctrl+8</kbd> <kbd>Ctrl+9</kbd> | Ir a esa pestaña, o a la última |
 | <kbd>+</kbd> <kbd>-</kbd> | Seleccionar o deseleccionar por máscara de nombre |
 | <kbd>Tab</kbd> <kbd>Mayús+Tab</kbd> | Mover el foco entre controles y paneles |
 | <kbd>Mayús+F10</kbd> | Abrir el menú de la fila del cursor, o el de la carpeta si no hay ninguna |
