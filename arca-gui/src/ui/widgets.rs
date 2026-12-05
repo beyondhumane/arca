@@ -82,6 +82,9 @@ pub(crate) fn menu_room(ctx: &egui::Context) -> f32 {
 /// the way a long native menu scrolls when the screen runs out.
 pub(crate) fn fitted<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     let room = menu_room(ui.ctx());
+    // egui measures a new popup inside a default 400-point box and keeps
+    // that height, so a menu has to ask for the window itself.
+    ui.set_max_height(room);
     egui::ScrollArea::vertical()
         .id_salt("arca-menu-scroll")
         .max_height(room)

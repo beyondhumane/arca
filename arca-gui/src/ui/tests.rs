@@ -955,6 +955,37 @@ fn a_menu_taller_than_the_window_scrolls_inside_it() {
     );
 }
 
+#[test]
+fn a_menu_that_fits_the_window_is_shown_whole_and_moved_inside_it() {
+    let ctx = egui::Context::default();
+    let mut shown = None;
+    let mut entries = 0.0;
+    for _ in 0..4 {
+        ctx.run_ui(frame_of(1000.0, 900.0), |ui| {
+            let area = egui::Area::new(egui::Id::new("menu"))
+                .fixed_pos(egui::pos2(10.0, 850.0))
+                .constrain(true)
+                .show(ui.ctx(), |ui| {
+                    super::widgets::fitted(ui, |ui| {
+                        let top = ui.cursor().top();
+                        for n in 0..30 {
+                            let _ = ui.button(format!("entry {n}"));
+                        }
+                        entries = ui.cursor().top() - top;
+                    })
+                });
+            shown = Some(area.response.rect);
+        })
+        .textures_delta
+        .clear();
+    }
+    let rect = shown.unwrap();
+    assert!(entries > 450.0, "{entries}");
+    // Less the gap the layout leaves after the last entry.
+    assert!(rect.height() + 4.0 >= entries, "{rect:?} cuts {entries}");
+    assert!(rect.bottom() <= 900.0 && rect.top() >= 0.0, "{rect:?}");
+}
+
 fn chord(spec: &str) -> super::keymap::Chord {
     super::keymap::Chord::parse(spec).unwrap()
 }
