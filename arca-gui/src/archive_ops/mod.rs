@@ -687,11 +687,11 @@ pub(crate) fn run_job_blocking(
             if inputs.is_empty() {
                 return Err(s.nothing_to_do.to_string());
             }
-            let extra: Vec<arca_zip::Addition> = collect_files(&inputs)
+            let extra: Vec<arca_zip::Addition> = collect_tree(&inputs)
                 .map_err(|e| e.to_string())?
                 .into_iter()
                 .map(|(source, name)| arca_zip::Addition {
-                    source: Some(source),
+                    source: (!name.ends_with('/')).then_some(source),
                     name: format!("{dir}{name}"),
                     codec,
                     level,
@@ -700,7 +700,8 @@ pub(crate) fn run_job_blocking(
             if extra.is_empty() {
                 return Err(s.nothing_to_do.to_string());
             }
-            let n = extra.len();
+            let files = extra.iter().filter(|a| a.source.is_some()).count();
+            let n = if files == 0 { extra.len() } else { files };
             rewrite_zip(&archive, |temp| {
                 edit::add_entries(&archive, temp, password.as_deref(), &extra, notify)
             })?;

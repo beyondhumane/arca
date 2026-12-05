@@ -1212,6 +1212,12 @@ pub(crate) fn collect_files(inputs: &[PathBuf]) -> std::io::Result<Vec<(PathBuf,
     collect_sources(inputs, false, Some(&mut Vec::new()))
 }
 
+/// [`collect_files`] with the folders as well, each named with a slash at the
+/// end, so that an empty one is not lost on the way in.
+pub(crate) fn collect_tree(inputs: &[PathBuf]) -> std::io::Result<Vec<(PathBuf, String)>> {
+    collect_sources(inputs, true, Some(&mut Vec::new()))
+}
+
 /// Ceilings for walking the sources of a new RAR archive. The writer checks
 /// the same ones again, so these only keep the walk itself from growing past
 /// what the writer would refuse anyway.
