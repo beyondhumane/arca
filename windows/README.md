@@ -157,9 +157,9 @@ before registering.
   does not.
 - **The entries are fixed**: WinRAR lets the user pick which ones appear. Here
   the five are always the five.
-- **No icons on the classic menu entries**: the package icons are real now, out
-  of `windows/assets`, but the classic menu puts none on its own items. That
-  would need `MENUITEMINFOW` with a bitmap.
+- **Only the classic menu's root entry has an icon**: "Arca" shows the icon
+  from `arca-gui.exe`, drawn at the small-icon size for the DPI as a
+  premultiplied 32-bit bitmap, but the five entries under it have none.
 - **`GetCommandString` returns `E_NOTIMPL`**: Explorer has no status-bar help
   text for the classic menu entries.
 - **Signing**: distributing it needs `makeappx` plus `signtool` and a
