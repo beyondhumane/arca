@@ -7,6 +7,8 @@ keywords: teclas atajos combinaciones teclado keys shortcuts hotkeys keyboard ct
 
 # Atajos de teclado
 
+[English](../keyboard-shortcuts.md) | **Español**
+
 Las órdenes de lista actúan sobre el panel activo. Los campos de texto y los diálogos conservan sus teclas de edición.
 
 Estas son las teclas con las que viene Arca. Cada orden de la lista con Ctrl, Alt o una tecla de función, y el árbol de carpetas, que no trae ninguna, puede recibir otras teclas en **Ajustes > Atajos de teclado**: elige **Cambiar** y pulsa la nueva combinación. Si las teclas eran de otra orden, la dejan, y Arca dice de cuál. Las teclas que escriben, se mueven por la lista, copian y pegan, cambian a una pestaña numerada o ajustan el tamaño del texto son fijas, y las combinaciones con Ctrl+Alt se rechazan porque muchos teclados las usan como AltGr.

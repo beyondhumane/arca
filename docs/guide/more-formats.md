@@ -7,6 +7,8 @@ keywords: cpio ar deb rpm cab cabinet lzh lha mszip lzx initramfs debian package
 
 # CPIO, AR, DEB, RPM, CAB and LZH
 
+**English** | [Español](es/more-formats.md)
+
 Arca reads six more formats that 7-Zip and NanaZip open. They are built in,
 need no Cargo feature and are **read-only**: Arca never creates or modifies
 them. Listing, testing, extracting, previews, the checksums of entries in the
@@ -88,7 +90,7 @@ are limited to 64 MiB.
 
 ## Checking it against other tools
 
-The CAB fixtures in `arca-extra/tests/fixtures` were made with Windows'
+The CAB fixtures in `crates/arca-extra/tests/fixtures` were made with Windows'
 `makecab` (MSZIP and LZX) and are listed by `bsdtar` too. The CPIO and AR
 readers were checked by hand on archives written by `bsdtar --format newc`,
 `odc`, `bin`, `ar` and `argnu`.

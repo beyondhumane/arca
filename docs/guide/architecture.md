@@ -7,6 +7,8 @@ keywords: crates workspace unsafe design dependencies profiles lto
 
 # Architecture
 
+**English** | [Español](es/architecture.md)
+
 Arca is a Cargo workspace. Each crate has one job and a declared stance on unsafe code.
 
 ## Crates
@@ -77,7 +79,7 @@ match ZipArchive::open(file) {
 - LZMA dictionaries and PPMd models: 256 MiB per stage; Zstd window: 256 MiB.
   These are not a global memory quota. There is no total extracted-byte or CPU-time quota.
 - Baseline decoding: Copy, LZMA, LZMA2, PPMd, DEFLATE, AES, single-stream
-  BCJ/Delta. Default `codecs-native` adds Bzip2 and Zstd. Brotli and LZ4 are unsupported.
+  BCJ/Delta. Default `codecs-native` adds Bzip2 and Zstd inside 7z; `.bz2` and `.tar.bz2` do not depend on it (they use `libbz2-rs-sys` in every build). Brotli and LZ4 are unsupported.
 - Encrypted extraction validates the entire stable source before destination
   callbacks, then streams selected blocks. CRC-32 is not authentication.
 - Progress/cancellation is cooperative; bounded header parsing and KDF setup
@@ -98,7 +100,7 @@ cargo tree -p arca-7z -e features -i lzma-rust2
 The first two must omit native `zstd-sys` and `bzip2-sys`. LZMA features must be `std`/`encoder`, never `optimization`. Rust 1.95 and edition 2021 remain
 the workspace baseline; dependency editions are per crate. See the
 [accepted design](https://github.com/beyondhumane/arca/blob/main/docs/plans/7z-format.md)
-and [patch inventory](https://github.com/beyondhumane/arca/blob/main/arca-7z/vendor/PATCHES.md).
+and [patch inventory](https://github.com/beyondhumane/arca/blob/main/crates/arca-7z/vendor/PATCHES.md).
 
 ## Build profiles
 

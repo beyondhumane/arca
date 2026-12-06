@@ -7,6 +7,8 @@ keywords: interoperabilidad compatibilidad 7-zip unzip tar winrar nanazip sha-25
 
 # Interoperabilidad
 
+[English](../interoperability.md) | **Español**
+
 Un archivador solo es útil si otras herramientas pueden abrir lo que escribe.
 `interop.sh` compara hashes tras recorridos de ida y vuelta y comprueba rechazos
 y limpieza. El resumen final da el número según la compilación y las herramientas.
@@ -43,7 +45,7 @@ copias fijadas por hash y falla si faltan.
 
 ```sh
 cargo build --release -p arca-cli
-UNRAR=/ruta/a/unrar SEVENZIP=/ruta/a/7zz python3 arca-rar/tests/create-stress.py --require-tools
+UNRAR=/ruta/a/unrar SEVENZIP=/ruta/a/7zz python3 crates/arca-rar/tests/create-stress.py --require-tools
 ```
 
 ## Zstandard en ZIP

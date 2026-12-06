@@ -7,6 +7,8 @@ keywords: vhd vhdx vmdk dmg img imagen de disco máquina virtual partición mbr 
 
 # Imágenes de disco
 
+[English](../disk-images.md) | **Español**
+
 Arca abre las imágenes de disco de las máquinas virtuales, de los instaladores
 de macOS y de las tarjetas SD y memorias USB, y muestra los archivos que hay
 dentro, como hace 7-Zip. Vienen incluidas, no necesitan ninguna feature de
@@ -112,7 +114,7 @@ tablas MBR y GPT, contenedores VHD, VHDX, VMDK y DMG) y la dañan: cortada a
 muchas longitudes, o con bytes cambiados en sus cabeceras, debe abrirse,
 comprobarse y leerse sin un pánico. El volumen NTFS es la imagen `testfs1` de
 2 MiB del crate [`ntfs`](https://crates.io/crates/ntfs) (MIT o Apache-2.0),
-guardada como `arca-disk/tests/fixtures/ntfs.img.xz`.
+guardada como `crates/arca-disk/tests/fixtures/ntfs.img.xz`.
 
 ```sh
 cargo test -p arca-disk

@@ -7,6 +7,8 @@ keywords: crates workspace unsafe diseño dependencias perfiles lto crates works
 
 # Arquitectura
 
+[English](../architecture.md) | **Español**
+
 Arca es un workspace de Cargo. Cada crate tiene una sola tarea y una postura declarada sobre el código unsafe.
 
 ## Crates
@@ -77,7 +79,7 @@ match ZipArchive::open(file) {
 - Diccionarios LZMA y modelos PPMd: 256 MiB por etapa; ventana Zstd: 256 MiB.
   No es una cuota global de memoria. No hay límite total de bytes extraídos ni de tiempo de CPU.
 - Lectura básica: Copy, LZMA, LZMA2, PPMd, DEFLATE, AES, BCJ/Delta de un flujo.
-  `codecs-native` añade Bzip2 y Zstd. Brotli y LZ4 no se admiten.
+  `codecs-native` añade Bzip2 y Zstd dentro de 7z; `.bz2` y `.tar.bz2` no dependen de él (usan `libbz2-rs-sys` en todas las compilaciones). Brotli y LZ4 no se admiten.
 - La extracción cifrada valida todo el origen estable antes de escribir y luego
   procesa los bloques seleccionados. CRC-32 no es autenticación.
 - La cancelación es cooperativa; el análisis de cabeceras y la KDF están acotados
@@ -99,7 +101,7 @@ Los dos primeros no deben contener los nativos `zstd-sys` ni `bzip2-sys`.
 LZMA debe activar `std`/`encoder`, nunca `optimization`. El workspace mantiene
 Rust 1.95 y edición 2021; cada dependencia elige su edición. Consulta el
 [diseño aceptado](https://github.com/beyondhumane/arca/blob/main/docs/plans/7z-format.md)
-y el [inventario de parches](https://github.com/beyondhumane/arca/blob/main/arca-7z/vendor/PATCHES.md).
+y el [inventario de parches](https://github.com/beyondhumane/arca/blob/main/crates/arca-7z/vendor/PATCHES.md).
 
 ## Perfiles de compilación
 
