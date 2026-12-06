@@ -111,13 +111,27 @@ fn paint_name(ui: &egui::Ui, rect: Rect, end: f32, row: &Row, look: &RowLook, p:
     };
     let glyph_color = if row.is_dir { p.focus } else { p.muted };
     let font = text_font(ui.style(), 1.0);
-    painter.text(
-        rect.left_center() + Vec2::new(6.0, 0.0),
-        Align2::LEFT_CENTER,
-        glyph,
-        super::theme::icon_font(15.0),
-        hex(glyph_color),
-    );
+    let system = (!row.up)
+        .then(|| super::icons::system_icon(ui.ctx(), &row.label, row.is_dir, 16.0))
+        .flatten();
+    match system {
+        Some(texture) => super::icons::paint(
+            &painter,
+            &texture,
+            rect.left_center() + Vec2::new(6.0 + 8.0, 0.0),
+            16.0,
+            look.cut,
+        ),
+        None => {
+            painter.text(
+                rect.left_center() + Vec2::new(6.0, 0.0),
+                Align2::LEFT_CENTER,
+                glyph,
+                super::theme::icon_font(15.0),
+                hex(glyph_color),
+            );
+        }
+    }
     let mut x = rect.left() + 26.0;
     if row.encrypted {
         painter.text(
@@ -294,11 +308,26 @@ impl Shell {
                                 .show(
                                     ui,
                                     |ui| {
-                                        ui.label(
-                                            super::theme::icon_text(kind_glyph(row.kind))
-                                                .size(15.0)
-                                                .color(hex(p.focus)),
-                                        );
+                                        match super::icons::system_icon(
+                                            ui.ctx(),
+                                            &row.label,
+                                            row.is_dir,
+                                            16.0,
+                                        ) {
+                                            Some(texture) => {
+                                                ui.add(
+                                                    egui::Image::new(&texture)
+                                                        .fit_to_exact_size(Vec2::splat(16.0)),
+                                                );
+                                            }
+                                            None => {
+                                                ui.label(
+                                                    super::theme::icon_text(kind_glyph(row.kind))
+                                                        .size(15.0)
+                                                        .color(hex(p.focus)),
+                                                );
+                                            }
+                                        }
                                         ui.label(&row.label);
                                     },
                                     |ui| {

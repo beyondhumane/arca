@@ -3,7 +3,7 @@ use super::theme::{hex, mono_font, palette_of, text_font, text_size};
 use super::themes::{self, Theme};
 use super::widgets::*;
 use super::*;
-use crate::settings::{TitleBar, TEXT_LEAST, TEXT_MOST};
+use crate::settings::{FileIcons, TitleBar, TEXT_LEAST, TEXT_MOST};
 use eframe::egui::{self, RichText};
 use egui_phosphor::regular as icon;
 
@@ -160,6 +160,7 @@ pub(crate) fn section_words(section: SettingsSection, s: &'static Strings) -> Ve
             s.text_size_title,
             s.title_bar_title,
             s.motion_title,
+            s.file_icons_title,
         ],
         SettingsSection::Views => vec![s.default_view, s.show_preview_panel, s.show_folder_tree],
         SettingsSection::Updates => vec![
@@ -1899,7 +1900,28 @@ impl Shell {
                 &[(s.title_bar_system, !custom), (s.title_bar_custom, custom)],
             );
         });
-        if chosen.is_none() && size_step.is_none() && !motion_changed && bar_pick.is_none() {
+        ui.add_space(12.0);
+        section_title(ui, s.file_icons_title);
+        let system = self.controller.state.settings.file_icons == FileIcons::System;
+        let mut icons_pick = None;
+        card(
+            ui,
+            s.file_icons_title,
+            Some(s.file_icons_hint),
+            false,
+            |ui| {
+                icons_pick = segmented(
+                    ui,
+                    &[(s.title_bar_system, system), (s.title_bar_custom, !system)],
+                );
+            },
+        );
+        if chosen.is_none()
+            && size_step.is_none()
+            && !motion_changed
+            && bar_pick.is_none()
+            && icons_pick.is_none()
+        {
             return;
         }
         self.controller.update_settings(|settings| {
@@ -1917,6 +1939,13 @@ impl Shell {
                     TitleBar::System
                 } else {
                     TitleBar::Custom
+                };
+            }
+            if let Some(i) = icons_pick {
+                settings.file_icons = if i == 0 {
+                    FileIcons::System
+                } else {
+                    FileIcons::Arca
                 };
             }
         });

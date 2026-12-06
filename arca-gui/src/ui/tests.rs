@@ -1239,3 +1239,30 @@ fn a_tab_flung_in_one_move_lands_where_it_was_carried() {
     let after: Vec<u64> = shell.controller.tab_labels().iter().map(|t| t.id).collect();
     assert_eq!(after, vec![before[2], before[0], before[1]]);
 }
+
+#[test]
+fn system_icons_arrive_without_blocking_and_stay_off_when_unwanted() {
+    let ctx = egui::Context::default();
+    super::icons::publish(&ctx, false);
+    assert!(super::icons::system_icon(&ctx, "a.txt", false, 16.0).is_none());
+    super::icons::publish(&ctx, true);
+    assert!(
+        super::icons::system_icon(&ctx, "a.txt", false, 16.0).is_none(),
+        "the first ask only queues the lookup"
+    );
+    if !cfg!(windows) {
+        return;
+    }
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let texture = loop {
+        super::icons::publish(&ctx, true);
+        if let Some(found) = super::icons::system_icon(&ctx, "a.txt", false, 16.0) {
+            break found;
+        }
+        assert!(std::time::Instant::now() < end, "the icon never arrived");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    };
+    assert!(texture.size()[0] >= 16);
+    super::icons::publish(&ctx, false);
+    assert!(super::icons::system_icon(&ctx, "a.txt", false, 16.0).is_none());
+}

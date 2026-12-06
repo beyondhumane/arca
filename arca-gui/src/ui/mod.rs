@@ -7,6 +7,7 @@ mod dialogs;
 mod hashes;
 mod header;
 mod highlight;
+mod icons;
 mod jobs;
 mod keymap;
 mod layout;
@@ -2350,6 +2351,10 @@ impl eframe::App for Shell {
         self.sync_window(&ctx);
         self.input(&ctx);
         self.width = ui.available_width();
+        icons::publish(
+            &ctx,
+            self.controller.state.settings.file_icons == crate::settings::FileIcons::System,
+        );
         self.cursor_row = None;
         let only_form = self.controller.state.one_shot && self.modal_kind() == Some(ModalKind::Add);
         if !only_form && self.controller.refresh_volumes() {

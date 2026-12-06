@@ -29,6 +29,8 @@ La vista **Paneles** (la predeterminada) pone una carpeta en cada panel vertical
 
 El botón de la barra lateral la muestra u oculta; cuando la ventana deja poco sitio para las carpetas de al lado, la barra se reduce sola a una columna de iconos y vuelve cuando hay espacio. Arrastra los divisores para ajustar la barra lateral, los paneles y la vista previa; todos los anchos se recuerdan.
 
+**Ajustes > Apariencia > Iconos de archivo** (`file_icons`) elige entre el icono que muestra el sistema para cada tipo de archivo y los dibujos propios de Arca. **Sistema** es el valor predeterminado en Windows; en macOS y Linux lo es **Arca** hasta que los iconos del sistema se hayan probado en escritorios reales. En Linux, Arca sigue el tema de iconos freedesktop configurado en GNOME o KDE.
+
 ## Pestañas
 
 Una ventana puede tener varias carpetas y archivos abiertos en pestañas, como el Explorador de Windows 11. **Ctrl+T** o **Más > Nueva pestaña** abre una en la carpeta actual, o en la que contiene el archivo abierto; **Abrir en una pestaña nueva**, en el menú de una carpeta o de un archivo comprimido, la abre ahí. La fila de pestañas aparece en cuanto hay más de una. Cada pestaña conserva sus paneles, selección, filtro e historial; volver a una no vuelve a leer el archivo, salvo que haya cambiado en el disco mientras tanto. **Ctrl+Tab**, **Ctrl+Mayús+Tab** y **Ctrl+1**…**Ctrl+9** cambian de pestaña; **Ctrl+W**, el botón de cerrar o el clic central la cierran; arrastrarla la cambia de sitio. Mientras se lee un archivo, se pide una contraseña o se muestra una operación, la pestaña no se puede cambiar.

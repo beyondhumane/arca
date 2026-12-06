@@ -55,6 +55,22 @@ pub(crate) enum TitleBar {
     Custom,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FileIcons {
+    System,
+    Arca,
+}
+
+impl Default for FileIcons {
+    fn default() -> Self {
+        if cfg!(windows) {
+            FileIcons::System
+        } else {
+            FileIcons::Arca
+        }
+    }
+}
+
 /// How tall the rows of the list are.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Density {
@@ -112,6 +128,7 @@ pub(crate) struct Settings {
     /// Offer Move / Copy / Cancel every time rows are dropped on a folder.
     pub(crate) ask_on_drop: bool,
     pub(crate) title_bar: TitleBar,
+    pub(crate) file_icons: FileIcons,
     pub(crate) density: Density,
     pub(crate) columns: Columns,
     pub(crate) browser_view: BrowserView,
@@ -192,6 +209,7 @@ impl Default for Settings {
             motion: true,
             ask_on_drop: false,
             title_bar: TitleBar::default(),
+            file_icons: FileIcons::default(),
             density: Density::default(),
             columns: Columns::default(),
             browser_view: BrowserView::default(),
@@ -267,6 +285,8 @@ impl Settings {
                 ("ask_on_drop", v) => s.ask_on_drop = flag(v).unwrap_or(s.ask_on_drop),
                 ("title_bar", "system") => s.title_bar = TitleBar::System,
                 ("title_bar", "custom") => s.title_bar = TitleBar::Custom,
+                ("file_icons", "system") => s.file_icons = FileIcons::System,
+                ("file_icons", "arca") => s.file_icons = FileIcons::Arca,
                 ("density", "compact") => s.density = Density::Compact,
                 ("density", "airy") => s.density = Density::Airy,
                 // The old Columns view is Panes with peeking on.
@@ -484,6 +504,10 @@ impl Settings {
             TitleBar::System => "title_bar = system\n",
             TitleBar::Custom => "title_bar = custom\n",
         });
+        out.push_str(match self.file_icons {
+            FileIcons::System => "file_icons = system\n",
+            FileIcons::Arca => "file_icons = arca\n",
+        });
         out.push_str(match self.density {
             Density::Compact => "density = compact\n",
             Density::Airy => "density = airy\n",
@@ -565,6 +589,18 @@ mod tests {
         let bar = Settings::parse("title_bar = system\n");
         assert_eq!(bar.title_bar, TitleBar::System);
         assert!(bar.text().contains("title_bar = system\n"));
+        let icons = Settings::parse("file_icons = arca\n");
+        assert_eq!(icons.file_icons, FileIcons::Arca);
+        assert_eq!(Settings::parse(&icons.text()).file_icons, FileIcons::Arca);
+        let system = Settings::parse("file_icons = system\n");
+        assert_eq!(
+            Settings::parse(&system.text()).file_icons,
+            FileIcons::System
+        );
+        assert_eq!(
+            Settings::parse("file_icons = odd\n").file_icons,
+            FileIcons::default()
+        );
         assert_eq!(bar.density, Density::Compact);
         let airy = Settings::parse("density = airy\n");
         assert_eq!(airy.row_height(), 30.0);
