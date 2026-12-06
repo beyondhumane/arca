@@ -94,11 +94,17 @@ pub(crate) struct Marquee {
     to: egui::Pos2,
     pane: Option<usize>,
     base: Vec<bool>,
+    start: Option<f32>,
+    offset: f32,
 }
 
 impl Marquee {
+    /// On screen, with the corner it started from carried along by however
+    /// far the list has scrolled since.
     pub(crate) fn rect(&self) -> egui::Rect {
-        egui::Rect::from_two_pos(self.from, self.to)
+        let moved = self.start.map_or(0.0, |start| self.offset - start);
+        let from = self.from - egui::vec2(0.0, moved);
+        egui::Rect::from_two_pos(from, self.to)
     }
 }
 

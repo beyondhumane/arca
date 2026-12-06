@@ -682,9 +682,9 @@ impl Shell {
                             ));
                         }
                     }
+                    ui.spacing_mut().item_spacing.y = 0.0;
                     let shown = area.show_rows(ui, self.row_h(), rows.len(), |ui, range| {
                         self.autoscroll(ui);
-                        ui.spacing_mut().item_spacing.y = 0.0;
                         for index in range {
                             let row = &rows[index];
                             let (rect, response) = ui.allocate_exact_size(
@@ -1174,16 +1174,6 @@ impl Shell {
                 }
             }
         }
-        if let Some(marquee) = self.marquee.as_ref().filter(|m| m.pane == pane) {
-            let swept = response.rect.intersects(marquee.rect());
-            let want = marquee.base.get(index).copied().unwrap_or(false) || swept;
-            if want != checked && !row.up && idle {
-                self.controller.dispatch(AppAction::SetChecked {
-                    row: row.clone(),
-                    value: want,
-                });
-            }
-        }
         let opened = paired_click(ui.ctx(), response);
         let modifiers = ui.input(|i| i.modifiers);
         let activate = |shell: &mut Shell| {
@@ -1394,6 +1384,83 @@ impl Shell {
         self.blank_events(response, pane, painter);
     }
 
+    /// egui leaves a scroll area alone while anything is being dragged, which
+    /// froze the list under a band or under carried rows. While one is held
+    /// over this list it scrolls by the wheel and by the pointer resting near
+    /// its top or bottom edge, and a band picks rows by where they sit in the
+    /// whole list, so rows scrolled out of view keep the right state.
+    fn drag_scroll(
+        &mut self,
+        ui: &egui::Ui,
+        shown: &egui::scroll_area::ScrollAreaOutput<()>,
+        pane: Option<usize>,
+    ) {
+        let inner = shown.inner_rect;
+        let sweeping = self.marquee.as_ref().is_some_and(|m| m.pane == pane);
+        let (wheel, pos, dt, held) = ui.input(|i| {
+            (
+                i.smooth_scroll_delta().y,
+                i.pointer.latest_pos(),
+                i.stable_dt.min(0.1),
+                i.pointer.primary_down(),
+            )
+        });
+        let carrying = self.carrying && held && pos.is_some_and(|pos| inner.contains(pos));
+        if !sweeping && !carrying {
+            return;
+        }
+        let edge = pos.map_or(0.0, |pos| edge_speed(pos.y, inner.top(), inner.bottom()));
+        let delta = edge * dt - wheel;
+        let max = (shown.content_size.y - inner.height()).max(0.0);
+        let mut state = shown.state;
+        let offset = (state.offset.y + delta).clamp(0.0, max);
+        if offset != state.offset.y {
+            state.offset.y = offset;
+            state.store(ui.ctx(), shown.id);
+        }
+        if edge != 0.0 {
+            ui.ctx().request_repaint();
+        }
+        if !sweeping || !self.background_idle() {
+            return;
+        }
+        let rows = match pane {
+            Some(pane) => self.controller.pane_rows(pane),
+            None => self.controller.visible_rows(),
+        };
+        let height = self.row_h();
+        let Some(marquee) = self.marquee.as_mut() else {
+            return;
+        };
+        marquee.start.get_or_insert(offset);
+        marquee.offset = offset;
+        let band = marquee.rect();
+        let (low, high) = (
+            band.top() - inner.top() + offset,
+            band.bottom() - inner.top() + offset,
+        );
+        let mut changes = Vec::new();
+        for (index, row) in rows.iter().enumerate() {
+            if row.up {
+                continue;
+            }
+            let top = index as f32 * height;
+            let swept = top <= high && low <= top + height;
+            let want = marquee.base.get(index).copied().unwrap_or(false) || swept;
+            let checked = match pane {
+                Some(pane) => self.controller.pane_is_checked(pane, row),
+                None => self.controller.is_checked(row),
+            };
+            if want != checked {
+                changes.push((row.clone(), want));
+            }
+        }
+        for (row, value) in changes {
+            self.controller
+                .dispatch(AppAction::SetChecked { row, value });
+        }
+    }
+
     /// The part of a scroll area under its last row. The area keeps the
     /// whole height, so nothing is left to allocate after it; the blank is
     /// worked out from what it shows and gets the same menu as empty space.
@@ -1403,10 +1470,17 @@ impl Shell {
         shown: &egui::scroll_area::ScrollAreaOutput<()>,
         pane: Option<usize>,
     ) {
+        self.drag_scroll(ui, shown, pane);
         let inner = shown.inner_rect;
-        let used = (shown.content_size.y - shown.state.offset.y).max(0.0);
-        let blank =
-            egui::Rect::from_min_max(egui::pos2(inner.left(), inner.top() + used), inner.max);
+        let offset = shown.state.offset.y;
+        let used = (shown.content_size.y - offset).max(0.0);
+        // A band keeps the whole list as its handle: once it has scrolled the
+        // rows down over the blank, the drag would otherwise lose its widget.
+        let blank = if self.marquee.as_ref().is_some_and(|m| m.pane == pane) {
+            inner
+        } else {
+            egui::Rect::from_min_max(egui::pos2(inner.left(), inner.top() + used), inner.max)
+        };
         if blank.height() < 1.0 {
             return;
         }
@@ -1456,6 +1530,8 @@ impl Shell {
                     to: from,
                     pane,
                     base,
+                    start: None,
+                    offset: 0.0,
                 });
             }
         }
@@ -1514,6 +1590,24 @@ pub(crate) fn column_slots(
         first,
         ((room + gap) / fit as f32 - gap).max(wanted.min(room)),
     )
+}
+
+/// How fast a list scrolls, in points a second, with something held near the
+/// top or bottom of it: nothing outside the strip along each edge, and faster
+/// the deeper the pointer goes into it or past it.
+pub(crate) fn edge_speed(y: f32, top: f32, bottom: f32) -> f32 {
+    const STRIP: f32 = 28.0;
+    const PACE: f32 = 20.0;
+    const FASTEST: f32 = 2400.0;
+    let strip = STRIP.min((bottom - top) / 3.0).max(0.0);
+    let depth = if y < top + strip {
+        y - (top + strip)
+    } else if y > bottom - strip {
+        y - (bottom - strip)
+    } else {
+        0.0
+    };
+    (depth * PACE).clamp(-FASTEST, FASTEST)
 }
 
 /// Whether one click on a row opens it as a folder rather than selecting it.

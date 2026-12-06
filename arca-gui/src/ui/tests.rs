@@ -1300,6 +1300,129 @@ fn closing_a_tab_in_the_middle_of_a_drag_leaves_the_others_in_order() {
 }
 
 #[test]
+fn the_edge_strips_scroll_faster_the_deeper_the_pointer_goes() {
+    use super::browser::edge_speed;
+    assert_eq!(edge_speed(150.0, 0.0, 300.0), 0.0);
+    assert!(edge_speed(10.0, 0.0, 300.0) < 0.0);
+    assert!(edge_speed(290.0, 0.0, 300.0) > 0.0);
+    assert!(edge_speed(299.0, 0.0, 300.0) > edge_speed(290.0, 0.0, 300.0));
+    assert!(edge_speed(5000.0, 0.0, 300.0) <= 2400.0);
+    assert_eq!(edge_speed(20.0, 0.0, 30.0), 0.0);
+}
+
+fn long_archive_shell(ctx: &egui::Context) -> Shell {
+    let mut shell = Shell::new(ctx, crate::Startup::Browse(None));
+    let mut c = crate::controller::AppController::new(crate::settings::Settings::default());
+    c.state.archive = Some(std::path::PathBuf::from("long.zip"));
+    c.state.entries = (0..80)
+        .map(|n| {
+            let name = format!("file{n:02}.txt");
+            arca_core::Entry {
+                raw_name: name.as_bytes().to_vec(),
+                name,
+                size: 1,
+                compressed_size: 1,
+                method: arca_core::Method::Store,
+                crc32: None,
+                is_dir: false,
+                mtime: None,
+                created: None,
+                accessed: None,
+                attributes: 0,
+                offset: 0,
+                utf8: true,
+                encrypted: false,
+                zipcrypto: false,
+                aes_strength: None,
+            }
+        })
+        .collect();
+    c.state.active_pane_mut().checked = vec![false; 80];
+    shell.controller = c;
+    shell
+}
+
+fn picked(shell: &Shell) -> usize {
+    shell
+        .controller
+        .visible_rows()
+        .iter()
+        .filter(|row| shell.controller.is_checked(row))
+        .count()
+}
+
+fn sweep(shell: &mut Shell, ctx: &egui::Context, held: egui::Pos2, extra: &[egui::Event]) {
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let start = egui::pos2(6.0, 200.0);
+    let mut frames = vec![
+        vec![],
+        vec![egui::Event::PointerMoved(start), button(start, true)],
+        vec![egui::Event::PointerMoved(egui::pos2(60.0, 204.0))],
+        vec![egui::Event::PointerMoved(held)],
+    ];
+    for _ in 0..40 {
+        frames.push(extra.to_vec());
+    }
+    frames.push(vec![button(held, false)]);
+    for (step, events) in frames.into_iter().enumerate() {
+        let mut input = frame_of(800.0, 300.0);
+        input.events = events;
+        input.time = Some(step as f64 / 60.0);
+        ctx.run_ui(input, |ui| {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(ui, |ui| shell.browser(ui));
+        })
+        .textures_delta
+        .clear();
+    }
+}
+
+#[test]
+fn the_wheel_scrolls_the_list_under_a_band_and_the_band_follows() {
+    let ctx = egui::Context::default();
+    let mut shell = long_archive_shell(&ctx);
+    let wheel = egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, -40.0),
+        phase: egui::TouchPhase::Move,
+        modifiers: egui::Modifiers::NONE,
+    };
+    sweep(&mut shell, &ctx, egui::pos2(120.0, 210.0), &[wheel]);
+    assert!(
+        picked(&shell) > 20,
+        "the band only picked {} rows",
+        picked(&shell)
+    );
+    assert!(shell.marquee.is_none());
+}
+
+#[test]
+fn a_band_held_at_the_bottom_edge_scrolls_on_by_itself() {
+    let ctx = egui::Context::default();
+    let mut shell = long_archive_shell(&ctx);
+    sweep(&mut shell, &ctx, egui::pos2(120.0, 296.0), &[]);
+    assert!(
+        picked(&shell) > 15,
+        "the band only picked {} rows",
+        picked(&shell)
+    );
+}
+
+#[test]
+fn a_band_left_in_the_middle_does_not_scroll() {
+    let ctx = egui::Context::default();
+    let mut shell = long_archive_shell(&ctx);
+    sweep(&mut shell, &ctx, egui::pos2(120.0, 210.0), &[]);
+    assert!(picked(&shell) <= 2, "picked {}", picked(&shell));
+}
+
+#[test]
 fn system_icons_arrive_without_blocking_and_stay_off_when_unwanted() {
     let ctx = egui::Context::default();
     super::icons::publish(&ctx, false);
