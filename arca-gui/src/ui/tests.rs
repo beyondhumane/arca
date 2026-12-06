@@ -897,6 +897,17 @@ fn tabs_share_the_strip_and_scroll_once_they_would_get_too_narrow() {
 }
 
 #[test]
+fn a_carried_tab_opens_a_gap_where_it_will_land_and_the_rest_close_up() {
+    use super::tabs::tab_order;
+    assert_eq!(tab_order(4, 0, 0), vec![0, 1, 2, 3]);
+    assert_eq!(tab_order(4, 0, 2), vec![1, 2, 0, 3]);
+    assert_eq!(tab_order(4, 3, 0), vec![3, 0, 1, 2]);
+    assert_eq!(tab_order(4, 1, 9), vec![0, 2, 3, 1]);
+    assert_eq!(tab_order(1, 0, 0), vec![0]);
+    assert_eq!(tab_order(2, 5, 0), vec![0, 1]);
+}
+
+#[test]
 fn a_name_painted_into_a_cell_ends_in_an_ellipsis_and_never_past_it() {
     let ctx = egui::Context::default();
     let mut seen = None;

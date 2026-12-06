@@ -25,12 +25,26 @@ pub(crate) fn tab_slot(x: f32, left: f32, width: f32, count: usize) -> usize {
     (((x - left) / width).floor().max(0.0) as usize).min(count - 1)
 }
 
+/// The order the tabs are drawn in while the one at `from` is carried over
+/// the slot `to`: the others close up around the gap it will land in.
+pub(crate) fn tab_order(count: usize, from: usize, to: usize) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..count).filter(|index| *index != from).collect();
+    if from < count {
+        order.insert(to.min(order.len()), from);
+    }
+    order
+}
+
 enum TabClick {
     Pick(usize),
     Close(usize),
     New,
     Move(usize, usize),
 }
+
+const TAB_GAP: f32 = 2.0;
+const TAB_SLIDE: f32 = 0.14;
+const TAB_GROW: f32 = 0.16;
 
 impl Shell {
     /// The row of tabs. With Arca drawing the title bar it is always there,
@@ -47,37 +61,112 @@ impl Shell {
         }
         let s = self.controller.s();
         let p = palette_of(ui.ctx());
+        let ctx = ui.ctx().clone();
         let labels = self.controller.tab_labels();
+        let count = labels.len();
         let active = self.controller.active_tab();
         let can_change = self.controller.can_change_tab() && self.modal_kind().is_none();
         let mut click = None;
         region(ui, egui::accesskit::Role::TabList, s.tabs_region);
         ui.spacing_mut().item_spacing.x = 2.0;
         let room = ui.available_width() - 36.0;
-        let width = tab_width(room, labels.len());
+        let width = tab_width(room, count);
+        let grow = tab_growth(&ctx, &labels);
+        let widths: Vec<f32> = grow.iter().map(|grown| width * grown).collect();
+        let total = widths.iter().sum::<f32>() + TAB_GAP * count.saturating_sub(1) as f32;
+        let drag_id = egui::Id::new("arca-tab-drag");
+        let carried = ctx
+            .data(|data| data.get_temp::<(u64, f32)>(drag_id))
+            .and_then(|(id, grab)| {
+                let from = labels.iter().position(|label| label.id == id)?;
+                Some((from, grab))
+            });
+        if carried.is_none() || !can_change {
+            ctx.data_mut(|data| data.remove::<(u64, f32)>(drag_id));
+        }
+        let carried = carried.filter(|_| can_change);
+        let pointer = ctx.pointer_interact_pos().map(|pos| pos.x);
         egui::ScrollArea::horizontal()
             .id_salt("arca-tabs")
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
             .max_width(room)
             .scroll_source(egui::scroll_area::ScrollSource::MOUSE_WHEEL)
             .show(ui, |ui| {
-                let left = ui.cursor().min.x;
-                ui.horizontal(|ui| {
-                    for (index, label) in labels.iter().enumerate() {
-                        if let Some(done) =
-                            tab(ui, label, index == active, can_change, width, &p, s)
-                        {
-                            click = Some(match done {
-                                Tab::Pick => TabClick::Pick(index),
-                                Tab::Close => TabClick::Close(index),
-                                Tab::Dragged(x) => TabClick::Move(
-                                    index,
-                                    tab_slot(x, left, width + 2.0, labels.len()),
-                                ),
-                            });
+                let (strip, _) =
+                    ui.allocate_exact_size(egui::vec2(total, TAB_HEIGHT), Sense::hover());
+                let target = carried.zip(pointer).map(|((from, grab), x)| {
+                    let middle = x - grab + width / 2.0;
+                    let to = tab_slot(middle, strip.left(), width + TAB_GAP, count);
+                    (from, to, x - grab)
+                });
+                let order = match target {
+                    Some((from, to, _)) => tab_order(count, from, to),
+                    None => (0..count).collect(),
+                };
+                let mut rects = vec![egui::Rect::NOTHING; count];
+                let mut x = 0.0;
+                for &index in &order {
+                    let key = egui::Id::new(("arca-tab-x", labels[index].id));
+                    let left = match target {
+                        Some((from, _, left)) if from == index => {
+                            let left = left.clamp(strip.left(), strip.right() - widths[index]);
+                            ctx.animate_value_with_time(key, left - strip.left(), 0.0);
+                            left
+                        }
+                        _ => strip.left() + ctx.animate_value_with_time(key, x, TAB_SLIDE),
+                    };
+                    rects[index] = egui::Rect::from_min_size(
+                        egui::pos2(left, strip.top()),
+                        egui::vec2(widths[index], TAB_HEIGHT),
+                    );
+                    x += widths[index] + TAB_GAP;
+                }
+                let mut drawn: Vec<usize> = (0..count).collect();
+                if let Some((from, _, _)) = target {
+                    drawn.retain(|index| *index != from);
+                    drawn.push(from);
+                }
+                for index in drawn {
+                    let label = &labels[index];
+                    let rect = rects[index];
+                    let carrying = target.is_some_and(|(from, _, _)| from == index);
+                    let (response, done) = tab(
+                        ui,
+                        rect,
+                        label,
+                        index == active,
+                        can_change,
+                        carrying,
+                        &p,
+                        s,
+                    );
+                    if let Some(done) = done {
+                        click = Some(match done {
+                            Tab::Pick => TabClick::Pick(index),
+                            Tab::Close => TabClick::Close(index),
+                        });
+                    }
+                    if !can_change {
+                        continue;
+                    }
+                    if response.drag_started() {
+                        if let Some(pos) = response.interact_pointer_pos() {
+                            let grab = pos.x - rect.left();
+                            ctx.data_mut(|data| data.insert_temp(drag_id, (label.id, grab)));
                         }
                     }
-                });
+                    if response.dragged() {
+                        ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+                    }
+                    if response.drag_stopped() {
+                        if let Some((from, to, _)) = target.filter(|(from, ..)| *from == index) {
+                            if from != to {
+                                click = Some(TabClick::Move(from, to));
+                            }
+                        }
+                        ctx.data_mut(|data| data.remove::<(u64, f32)>(drag_id));
+                    }
+                }
             });
         if icon_button(ui, icon::PLUS, s.new_tab, can_change).clicked() {
             click = Some(TabClick::New);
@@ -92,36 +181,65 @@ impl Shell {
     }
 }
 
+/// How far each tab has grown in since it was opened, from 0 to 1. The tabs
+/// there when the strip is first drawn are taken as grown.
+fn tab_growth(ctx: &egui::Context, labels: &[crate::controller::TabLabel]) -> Vec<f32> {
+    let id = egui::Id::new("arca-tab-born");
+    let now = ctx.input(|input| input.time);
+    let known = ctx.data(|data| data.get_temp::<std::collections::HashMap<u64, f64>>(id));
+    let first = known.is_none();
+    let mut born = known.unwrap_or_default();
+    born.retain(|tab, _| labels.iter().any(|label| label.id == *tab));
+    let mut growing = false;
+    let grown = labels
+        .iter()
+        .map(|label| {
+            let start = *born
+                .entry(label.id)
+                .or_insert(if first { now - 1.0 } else { now });
+            let done = ((now - start) as f32 / TAB_GROW).clamp(0.0, 1.0);
+            growing |= done < 1.0;
+            egui::emath::easing::cubic_out(done)
+        })
+        .collect();
+    ctx.data_mut(|data| data.insert_temp(id, born));
+    if growing {
+        ctx.request_repaint();
+    }
+    grown
+}
+
 enum Tab {
     Pick,
     Close,
-    Dragged(f32),
 }
 
+#[allow(clippy::too_many_arguments)]
 fn tab(
     ui: &mut egui::Ui,
+    rect: egui::Rect,
     label: &crate::controller::TabLabel,
     front: bool,
     can_change: bool,
-    width: f32,
+    carrying: bool,
     p: &theme::Palette,
     s: &'static Strings,
-) -> Option<Tab> {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, TAB_HEIGHT), Sense::hover());
+) -> (egui::Response, Option<Tab>) {
     let id = egui::Id::new(("arca-tab", label.id));
     let response = ui.interact(rect, id, Sense::click_and_drag());
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, front, &label.name)
     });
-    if front {
+    if front && !carrying {
         let seen = egui::Id::new("arca-tab-front");
         if ui.data(|data| data.get_temp::<u64>(seen)) != Some(label.id) {
             ui.data_mut(|data| data.insert_temp(seen, label.id));
             response.scroll_to_me(None);
         }
     }
-    let hovered = response.hovered();
-    let fill = if front {
+    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+    let hovered = response.hovered() || carrying;
+    let fill = if front || carrying {
         hex(p.background)
     } else if hovered {
         theme::alpha(p.border, 0.35)
@@ -134,9 +252,16 @@ fn tab(
         sw: 0,
         se: 0,
     };
-    ui.painter().rect_filled(rect, corner, fill);
+    if carrying {
+        painter.rect_filled(
+            rect.translate(egui::vec2(0.0, 2.0)),
+            corner,
+            theme::alpha(p.border, 0.5),
+        );
+    }
+    painter.rect_filled(rect, corner, fill);
     if front {
-        ui.painter().hline(
+        painter.hline(
             rect.x_range().shrink(6.0),
             rect.top() + 1.0,
             egui::Stroke::new(2.0, hex(p.focus)),
@@ -153,8 +278,12 @@ fn tab(
     } else {
         icon::FOLDER
     };
-    let ink = if front { hex(p.text) } else { hex(p.muted) };
-    ui.painter().text(
+    let ink = if front || carrying {
+        hex(p.text)
+    } else {
+        hex(p.muted)
+    };
+    painter.text(
         egui::pos2(rect.left() + 10.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
         glyph,
@@ -171,7 +300,7 @@ fn tab(
         text_room,
     );
     let elided = galley.elided;
-    ui.painter().galley(
+    painter.galley(
         egui::pos2(text_left, rect.center().y - galley.size().y / 2.0),
         galley,
         ink,
@@ -183,10 +312,9 @@ fn tab(
     });
     if front || hovered || closing.hovered() {
         if closing.hovered() {
-            ui.painter()
-                .rect_filled(close_rect, 4, theme::alpha(p.border, 0.6));
+            painter.rect_filled(close_rect, 4, theme::alpha(p.border, 0.6));
         }
-        ui.painter().text(
+        painter.text(
             close_rect.center(),
             egui::Align2::CENTER_CENTER,
             icon::X,
@@ -195,27 +323,20 @@ fn tab(
         );
     }
     let closing = closing.on_hover_text(s.close_tab);
-    let response = if elided {
+    let response = if elided && !carrying {
         response.on_hover_text(&label.name)
     } else {
         response
     };
 
     if !can_change {
-        return None;
+        return (response, None);
     }
     if closing.clicked() || response.middle_clicked() {
-        return Some(Tab::Close);
-    }
-    if response.dragged() && response.drag_delta().x.abs() > 0.0 {
-        if let Some(pos) = response.interact_pointer_pos() {
-            if !rect.contains(egui::pos2(pos.x, rect.center().y)) {
-                return Some(Tab::Dragged(pos.x));
-            }
-        }
+        return (response, Some(Tab::Close));
     }
     if response.clicked() && !front {
-        return Some(Tab::Pick);
+        return (response, Some(Tab::Pick));
     }
-    None
+    (response, None)
 }
