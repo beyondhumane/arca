@@ -39,19 +39,22 @@ pub fn run(job: &Job, report: &mut dyn FnMut(Event)) -> Result<(), String> {
         let _ = fs::remove_file(dir.join(name));
     }
     report(Event::Progress(overall(1, 0.4)));
+    let mut modern = false;
     if !job.files_only {
         let menu = if job.choices.menu {
             system::register_modern_menu(dir)
         } else {
             system::unregister_modern_menu()
         };
+        modern = job.choices.menu && menu.is_ok();
         warn_on(menu, report);
     }
     report(Event::Progress(overall(1, 1.)));
 
     if !job.files_only {
-        if job.choices.menu {
-            system::register_classic_menu(dir)?;
+        let kinds = classic_menu_kinds(job.choices.menu, modern, system::windows_build());
+        if !kinds.is_empty() {
+            system::register_classic_menu(dir, kinds)?;
         } else {
             system::unregister_classic_menu()?;
         }
@@ -84,4 +87,29 @@ pub fn run(job: &Job, report: &mut dyn FnMut(Event)) -> Result<(), String> {
     }
     report(Event::Progress(100.));
     Ok(())
+}
+
+/// Windows 11 copies the packaged command into "Show more options" for files,
+/// so the classic handler there showed Arca twice. It does not for folders,
+/// which keep the classic one.
+fn classic_menu_kinds(menu: bool, modern_registered: bool, build: u32) -> &'static [&'static str] {
+    match (menu, modern_registered && build >= 22000) {
+        (false, _) => &[],
+        (true, true) => &["Directory"],
+        (true, false) => &["*", "Directory"],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::classic_menu_kinds;
+
+    #[test]
+    fn files_get_one_arca_menu_and_folders_keep_theirs() {
+        assert_eq!(classic_menu_kinds(true, true, 26200), ["Directory"]);
+        assert_eq!(classic_menu_kinds(true, false, 26200), ["*", "Directory"]);
+        assert_eq!(classic_menu_kinds(true, true, 19045), ["*", "Directory"]);
+        assert!(classic_menu_kinds(false, false, 26200).is_empty());
+        assert!(classic_menu_kinds(false, true, 26200).is_empty());
+    }
 }

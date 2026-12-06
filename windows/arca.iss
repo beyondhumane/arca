@@ -117,7 +117,8 @@ Root: HKCU; Subkey: "Software\Classes\Applications\arca-gui.exe"; ValueType: non
 Root: HKCU; Subkey: "Software\Arca"; ValueType: none; Flags: uninsdeletekey; Tasks: fileassoc
 
 ; The classic context menu, the one behind "Show more options" and the only one
-; on Windows 10. The modern menu comes from the sparse MSIX package instead.
+; on Windows 10. The modern menu comes from the sparse MSIX package instead;
+; when that registers on Windows 11, KeepOneClassicMenu takes the file one back.
 Root: HKCU; Subkey: "Software\Classes\CLSID\{#ClassicClsid}\InprocServer32"; ValueType: string; ValueName: ""; ValueData: "{app}\arca_shell.dll"; Flags: uninsdeletekey; Tasks: shellmenu
 Root: HKCU; Subkey: "Software\Classes\CLSID\{#ClassicClsid}\InprocServer32"; ValueType: string; ValueName: "ThreadingModel"; ValueData: "Apartment"; Tasks: shellmenu
 Root: HKCU; Subkey: "Software\Classes\*\shellex\ContextMenuHandlers\Arca"; ValueType: string; ValueName: ""; ValueData: "{#ClassicClsid}"; Flags: uninsdeletekey; Tasks: shellmenu
@@ -310,11 +311,12 @@ end;
 // Whatever was registered before goes first: a development registration and a
 // signed one have different publishers, so both would stay and the menu would
 // show Arca twice.
-procedure RegisterModernMenu();
+function RegisterModernMenu(): Boolean;
 var
   Msix: string;
 begin
   UnregisterModernMenu();
+  Result := True;
   Msix := ExpandConstant('{app}\arca-shell.msix');
   if FileExists(Msix) then
   begin
@@ -323,8 +325,21 @@ begin
       exit;
   end;
   StampManifestVersion();
-  RunHidden('Add-AppxPackage -Register ''' + ExpandConstant('{app}\AppxManifest.xml') +
-            ''' -ExternalLocation ''' + ExpandConstant('{app}') + ''' -ErrorAction SilentlyContinue');
+  Result := RunHidden('Add-AppxPackage -Register ''' + ExpandConstant('{app}\AppxManifest.xml') +
+                      ''' -ExternalLocation ''' + ExpandConstant('{app}') + ''' -ErrorAction Stop') = 0;
+end;
+
+// Windows 11 copies the packaged command into "Show more options" for files,
+// so with the classic handler also registered that menu listed Arca twice. Once
+// the package is in, the classic file key written by [Registry] is taken back.
+// Folders do not get that copy and keep the classic handler.
+procedure KeepOneClassicMenu(ModernRegistered: Boolean);
+var
+  Version: TWindowsVersion;
+begin
+  GetWindowsVersionEx(Version);
+  if ModernRegistered and (Version.Build >= 22000) then
+    RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Classes\*\shellex\ContextMenuHandlers\Arca');
 end;
 
 procedure AddToPath();
@@ -459,7 +474,7 @@ begin
   if CurStep = ssPostInstall then
   begin
     if WizardIsTaskSelected('shellmenu') then
-      RegisterModernMenu();
+      KeepOneClassicMenu(RegisterModernMenu());
     if WizardIsTaskSelected('addtopath') then
       AddToPath();
     // The [Registry] section has already taken back an earlier disc image

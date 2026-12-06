@@ -299,8 +299,16 @@ Copy-Item "$PSScriptRoot\assets\*.png" "$Dest\Assets" -Force
 
 Write-Host "==> Registering the menus" -ForegroundColor Cyan
 Get-AppxPackage $Package -ErrorAction SilentlyContinue | Remove-AppxPackage
-Add-AppxPackage -Register "$Dest\AppxManifest.xml" -ExternalLocation $Dest
+# Windows 11 lists the packaged command under "Show more options" for files
+# too, so with both registered that menu showed Arca twice. Folders do not get
+# that copy and keep the classic handler.
+$Modern = $true
+try { Add-AppxPackage -Register "$Dest\AppxManifest.xml" -ExternalLocation $Dest }
+catch { $Modern = $false; Write-Warning "Modern menu not registered: $_" }
 Register-ClassicMenu "$Dest\arca_shell.dll"
+if ($Modern -and [Environment]::OSVersion.Version.Build -ge 22000) {
+    [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree("Software\Classes\*\shellex\ContextMenuHandlers\Arca", $false)
+}
 
 Write-Host "==> Associating the archive formats" -ForegroundColor Cyan
 Register-Associations "$Dest\arca-gui.exe"

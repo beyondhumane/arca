@@ -107,9 +107,12 @@ And the checklist:
 5. Explorer does not freeze for an instant (requirement R5)
 6. `.\build.ps1 -Remove` leaves everything as it was
 
-And the classic menu ones, which are a separate implementation:
+And the classic menu ones, which are a separate implementation. Windows 11
+already copies the packaged command into "Show more options" for files (not
+for folders), so on files the classic handler is left out; `.\build.ps1
+-Classic` registers the classic one alone to test it:
 
-7. "Show more options" on a `.zip` → **Arca** with all five
+7. "Show more options" on a `.zip` → **Arca** with all five, once
 8. "Show more options" on a `.txt` → **Arca** with the two "Add" entries only
 9. `-Remove` also deletes the keys under `HKCU\Software\Classes`
 

@@ -6,9 +6,10 @@
 #   - Windows SDK, for makeappx.exe and signtool.exe
 #
 # Usage:  .\build.ps1            builds and registers in development mode
+#         .\build.ps1 -Classic   registers only the classic menu, to test it
 #         .\build.ps1 -Remove    unregisters
 
-param([switch]$Remove)
+param([switch]$Remove, [switch]$Classic)
 
 $ErrorActionPreference = "Stop"
 $Root    = Split-Path -Parent $PSScriptRoot
@@ -100,11 +101,17 @@ Copy-Item "$PSScriptRoot\assets\*.png" "$Dest\Assets" -Force
 # Add-AppxPackage -Register needs no signature, but it does need Developer Mode
 # turned on in Settings. Distributing for real means packaging with makeappx and
 # signing with signtool.
-Write-Host "==> Registering the package (modern menu)" -ForegroundColor Cyan
-Add-AppxPackage -Register "$Dest\AppxManifest.xml" -ExternalLocation $Dest
-
+# Windows 11 lists the packaged command under "Show more options" for files as
+# well, so the classic file handler next to it showed Arca twice. Folders do
+# not get that copy and keep the classic handler.
+Get-AppxPackage $Package | Remove-AppxPackage
 Write-Host "==> Registering the classic menu" -ForegroundColor Cyan
 Register-ClassicMenu "$Dest\arca_shell.dll"
+if (-not $Classic -and [Environment]::OSVersion.Version.Build -ge 22000) {
+    Write-Host "==> Registering the package (modern menu)" -ForegroundColor Cyan
+    Add-AppxPackage -Register "$Dest\AppxManifest.xml" -ExternalLocation $Dest
+    [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree("Software\Classes\*\shellex\ContextMenuHandlers\Arca", $false)
+}
 
 Write-Host ""
 Write-Host "Done. Restart Explorer so it loads the extension:" -ForegroundColor Green
