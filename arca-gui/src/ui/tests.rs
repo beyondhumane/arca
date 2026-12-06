@@ -1193,3 +1193,49 @@ fn menus_and_the_table_of_keys_show_the_keys_a_command_has_now() {
         "Ctrl+,"
     );
 }
+
+#[test]
+fn a_tab_flung_in_one_move_lands_where_it_was_carried() {
+    let ctx = egui::Context::default();
+    let mut shell = Shell::new(&ctx, crate::Startup::Browse(None));
+    shell.controller = crate::controller::AppController::new(crate::settings::Settings::default());
+    assert!(shell.controller.new_tab(None));
+    assert!(shell.controller.new_tab(None));
+    let before: Vec<u64> = shell.controller.tab_labels().iter().map(|t| t.id).collect();
+    assert_eq!(before.len(), 3);
+    let width = super::tabs::tab_width(800.0 - 36.0, 3);
+    let pressed = egui::pos2(2.0 * (width + 2.0) + width / 2.0, 10.0);
+    let carried = egui::pos2(width / 2.0 + 2.0, 10.0);
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let frames = [
+        vec![],
+        vec![egui::Event::PointerMoved(pressed), button(pressed, true)],
+        vec![egui::Event::PointerMoved(carried)],
+        vec![button(carried, false)],
+        vec![],
+    ];
+    for events in frames {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(800.0, 400.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        ctx.run_ui(input, |ui| {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(ui, |ui| shell.tab_strip(ui));
+        })
+        .textures_delta
+        .clear();
+    }
+    let after: Vec<u64> = shell.controller.tab_labels().iter().map(|t| t.id).collect();
+    assert_eq!(after, vec![before[2], before[0], before[1]]);
+}

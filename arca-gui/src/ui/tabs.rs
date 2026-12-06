@@ -150,7 +150,8 @@ impl Shell {
                         continue;
                     }
                     if response.drag_started() {
-                        if let Some(pos) = response.interact_pointer_pos() {
+                        let origin = ctx.input(|i| i.pointer.press_origin());
+                        if let Some(pos) = origin.or(response.interact_pointer_pos()) {
                             let grab = pos.x - rect.left();
                             ctx.data_mut(|data| data.insert_temp(drag_id, (label.id, grab)));
                         }
