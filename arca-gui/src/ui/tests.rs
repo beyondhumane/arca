@@ -1300,6 +1300,15 @@ fn closing_a_tab_in_the_middle_of_a_drag_leaves_the_others_in_order() {
 }
 
 #[test]
+fn a_row_coming_back_into_view_shows_its_state_without_a_fade() {
+    use super::browser::fade_time;
+    assert_eq!(fade_time(Some(9), 10, 0.1), 0.1);
+    assert_eq!(fade_time(Some(10), 10, 0.1), 0.1);
+    assert_eq!(fade_time(Some(4), 10, 0.1), 0.0);
+    assert_eq!(fade_time(None, 10, 0.1), 0.0);
+}
+
+#[test]
 fn the_edge_strips_scroll_faster_the_deeper_the_pointer_goes() {
     use super::browser::edge_speed;
     assert_eq!(edge_speed(150.0, 0.0, 300.0), 0.0);

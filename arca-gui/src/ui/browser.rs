@@ -65,12 +65,21 @@ fn paint_row_back(
     look: &RowLook,
     p: Palette,
 ) {
-    let checked = ui
-        .ctx()
-        .animate_bool(response.id.with("checked"), look.checked);
-    let hover = ui
-        .ctx()
-        .animate_bool(response.id.with("hover"), response.hovered());
+    // A fade is only kept going for a row that was on show the frame before.
+    // One scrolled back into view would otherwise pick up the fade it left
+    // with and show a ghost of a selection that is long gone.
+    let ctx = ui.ctx();
+    let pass = ctx.cumulative_pass_nr();
+    let seen = response.id.with("seen");
+    let previous = ctx.data_mut(|data| {
+        let previous = data.get_temp::<u64>(seen);
+        data.insert_temp(seen, pass);
+        previous
+    });
+    let time = fade_time(previous, pass, ui.style().animation_time);
+
+    let checked = ctx.animate_bool_with_time(response.id.with("checked"), look.checked, time);
+    let hover = ctx.animate_bool_with_time(response.id.with("hover"), response.hovered(), time);
     let painter = ui.painter();
     if look.open && !look.checked {
         painter.rect_filled(rect, 4, alpha(p.selected, 0.55));
@@ -94,6 +103,15 @@ fn paint_row_back(
     }
 }
 
+/// How long a row's fade runs this pass: the usual time when the row was drawn
+/// the pass before, none when it is just coming back into view.
+pub(crate) fn fade_time(previous: Option<u64>, pass: u64, usual: f32) -> f32 {
+    if previous.is_some_and(|before| before + 1 >= pass) {
+        usual
+    } else {
+        0.0
+    }
+}
 /// Two clicks in a row on the same spot, counted in pairs. egui counts every
 /// click of a quick run, so the third is a triple click and never a double:
 /// going down folder after folder with quick double clicks would stop at the
