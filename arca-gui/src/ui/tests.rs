@@ -1266,3 +1266,48 @@ fn system_icons_arrive_without_blocking_and_stay_off_when_unwanted() {
     super::icons::publish(&ctx, false);
     assert!(super::icons::system_icon(&ctx, "a.txt", false, 16.0).is_none());
 }
+
+#[test]
+fn quick_double_clicks_in_a_row_each_open_something() {
+    let ctx = egui::Context::default();
+    let spot = egui::pos2(50.0, 20.0);
+    let run = |time: f64, events: Vec<egui::Event>| {
+        let mut opened = false;
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(200.0, 100.0),
+            )),
+            time: Some(time),
+            events,
+            ..Default::default()
+        };
+        ctx.run_ui(input, |ui| {
+            let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(200.0, 40.0));
+            let response = ui.allocate_rect(rect, egui::Sense::click());
+            opened = super::browser::paired_click(ui.ctx(), &response);
+        })
+        .textures_delta
+        .clear();
+        opened
+    };
+    let press = |pressed| egui::Event::PointerButton {
+        pos: spot,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    run(0.0, vec![egui::Event::PointerMoved(spot)]);
+    let mut opened = Vec::new();
+    let mut time = 1.0;
+    for _ in 0..4 {
+        run(time, vec![press(true)]);
+        opened.push(run(time + 0.02, vec![press(false)]));
+        time += 0.12;
+    }
+    assert_eq!(opened, [false, true, false, true]);
+    run(time + 1.0, vec![press(true)]);
+    assert!(!run(time + 1.02, vec![press(false)]));
+    run(time + 2.0, vec![press(true)]);
+    assert!(!run(time + 2.02, vec![press(false)]), "too slow to pair");
+}

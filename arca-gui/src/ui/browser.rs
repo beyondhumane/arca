@@ -94,6 +94,32 @@ fn paint_row_back(
     }
 }
 
+/// Two clicks in a row on the same spot, counted in pairs. egui counts every
+/// click of a quick run, so the third is a triple click and never a double:
+/// going down folder after folder with quick double clicks would stop at the
+/// first. Here the third click starts a new pair.
+pub(crate) fn paired_click(ctx: &egui::Context, response: &egui::Response) -> bool {
+    if !response.clicked_by(egui::PointerButton::Primary) {
+        return false;
+    }
+    let id = egui::Id::new("arca-row-click-pair");
+    let (now, pos) = ctx.input(|i| (i.time, i.pointer.interact_pos()));
+    let delay = ctx.options(|o| o.input_options.max_double_click_delay);
+    let Some(pos) = pos else {
+        return false;
+    };
+    let first = ctx.data(|data| data.get_temp::<(f64, egui::Pos2)>(id));
+    let pair = first.is_some_and(|(at, there)| now - at <= delay && there.distance(pos) <= 6.0);
+    ctx.data_mut(|data| {
+        if pair {
+            data.remove::<(f64, egui::Pos2)>(id);
+        } else {
+            data.insert_temp(id, (now, pos));
+        }
+    });
+    pair
+}
+
 /// Whether the row is one of those being carried, so it can fade while it is.
 fn carried(ctx: &egui::Context, path: &str) -> bool {
     egui::DragAndDrop::payload::<DraggedRows>(ctx)
@@ -1158,6 +1184,7 @@ impl Shell {
                 });
             }
         }
+        let opened = paired_click(ui.ctx(), response);
         let modifiers = ui.input(|i| i.modifiers);
         let activate = |shell: &mut Shell| {
             if let Some(pane) = pane {
@@ -1181,7 +1208,7 @@ impl Shell {
                 self.select_row(index, modifiers);
             }
         }
-        if response.double_clicked() && idle {
+        if opened && idle {
             activate(self);
             if row.up {
                 self.controller.dispatch(AppAction::Up);
