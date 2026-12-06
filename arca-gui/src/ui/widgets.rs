@@ -176,10 +176,14 @@ pub(crate) fn menu_entry(
 ) -> Response {
     let p = palette_of(ui.ctx());
     let job = entry_job(ui, glyph, label, enabled);
-    ui.add_enabled(
+    let response = ui.add_enabled(
         enabled,
         egui::Button::new(job).shortcut_text(egui::RichText::new(keys).color(hex(p.muted))),
-    )
+    );
+    if response.gained_focus() {
+        response.scroll_to_me(None);
+    }
+    response
 }
 
 /// A menu entry that is one of a set, with a tick where the shortcut goes

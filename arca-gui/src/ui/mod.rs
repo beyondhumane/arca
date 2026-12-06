@@ -766,6 +766,9 @@ impl Shell {
             layer,
         )
         .kind(egui::PopupKind::Menu)
+        .layout(egui::Layout::top_down_justified(egui::Align::Min))
+        .style(egui::containers::menu::menu_style)
+        .gap(0.0)
         .open_memory(None)
         .show(|ui| self.row_menu(ui, row.as_ref(), index));
     }
