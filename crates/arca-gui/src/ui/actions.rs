@@ -8,6 +8,7 @@ pub(crate) enum RowAction {
     Open,
     OpenInPane,
     OpenInNewTab,
+    OpenInNewWindow,
     OpenWith,
     ExtractSelection,
     ExtractHere,
@@ -39,11 +40,12 @@ pub(crate) enum RowAction {
 }
 
 impl RowAction {
-    pub(crate) const ALL: [RowAction; 32] = [
+    pub(crate) const ALL: [RowAction; 33] = [
         RowAction::NewFolderWith,
         RowAction::Open,
         RowAction::OpenInPane,
         RowAction::OpenInNewTab,
+        RowAction::OpenInNewWindow,
         RowAction::OpenWith,
         RowAction::ExtractSelection,
         RowAction::ExtractHere,
@@ -150,6 +152,7 @@ impl RowAction {
             RowAction::Trash => (s.trash_word, "delete"),
             RowAction::OpenInPane => (s.open_in_pane, ""),
             RowAction::OpenInNewTab => (s.open_in_new_tab, ""),
+            RowAction::OpenInNewWindow => (s.open_in_new_window, ""),
             RowAction::ExtractSelection => (s.extract_selected, ""),
             RowAction::ExtractHere => (s.extract_here, "alt-w"),
             RowAction::TestSelection => (s.test_selection, ""),
@@ -189,6 +192,7 @@ impl RowAction {
             RowAction::Trash => icon::TRASH_SIMPLE,
             RowAction::OpenInPane => icon::COLUMNS_PLUS_RIGHT,
             RowAction::OpenInNewTab => icon::TABS,
+            RowAction::OpenInNewWindow => icon::BROWSERS,
             RowAction::ExtractSelection | RowAction::ExtractAll => icon::EXPORT,
             RowAction::ExtractHere => icon::DOWNLOAD_SIMPLE,
             RowAction::TestSelection | RowAction::TestArchive => icon::CHECK_CIRCLE,
@@ -278,6 +282,7 @@ impl RowAction {
                 self,
                 Self::Compress
                     | Self::OpenInNewTab
+                    | Self::OpenInNewWindow
                     | Self::CopyPath
                     | Self::Pin
                     | Self::OpenWith

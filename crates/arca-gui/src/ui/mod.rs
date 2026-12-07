@@ -1417,6 +1417,11 @@ impl Shell {
                     self.new_tab(Some(disk_path(&row.path)));
                 }
             }
+            RowAction::OpenInNewWindow => {
+                if let Some(row) = row.filter(|row| !row.up) {
+                    self.controller.open_in_new_window(&disk_path(&row.path));
+                }
+            }
             RowAction::Pin => match row {
                 Some(row) if row.is_dir && !row.up => {
                     self.controller

@@ -132,7 +132,7 @@ impl Shell {
                 self.controller.can_comment() && row.is_some_and(|row| row.entry.is_some())
             }
             RowAction::Repair => self.repair_applies(row),
-            RowAction::OpenInNewTab => row.is_some_and(|row| {
+            RowAction::OpenInNewTab | RowAction::OpenInNewWindow => row.is_some_and(|row| {
                 !row.up
                     && self.controller.on_disk()
                     && (row.is_dir || crate::model::detect(&disk_path(&row.path)).is_some())
