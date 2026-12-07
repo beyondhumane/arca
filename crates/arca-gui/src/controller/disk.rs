@@ -987,6 +987,22 @@ impl AppController {
         }
     }
 
+    pub(crate) fn open_in_new_window(&mut self, path: &Path) {
+        let started = std::env::current_exe()
+            .and_then(|exe| std::process::Command::new(exe).arg(path).spawn());
+        match started {
+            Ok(mut child) => {
+                std::thread::spawn(move || child.wait());
+                self.state.notice.clear();
+                self.state.error = false;
+            }
+            Err(e) => {
+                self.state.notice = e.to_string();
+                self.state.error = true;
+            }
+        }
+    }
+
     /// Whether rows dragged inside the window can land on a folder here: a
     /// zip takes a rewrite, and the disk takes a rename.
     pub(crate) fn can_drop(&self) -> bool {

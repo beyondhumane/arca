@@ -328,6 +328,23 @@ fn shortcuts_are_spelled_the_way_the_platform_spells_them() {
 }
 
 #[test]
+fn a_new_window_is_offered_where_a_new_tab_is() {
+    for on_disk in [true, false] {
+        assert_eq!(
+            RowAction::OpenInNewWindow.shown(on_disk),
+            RowAction::OpenInNewTab.shown(on_disk)
+        );
+    }
+    assert!(RowAction::OpenInNewWindow.shown(true));
+    assert!(!RowAction::OpenInNewWindow.shown(false));
+    for lang in [super::Lang::En, super::Lang::Es, super::Lang::Uk] {
+        let s = crate::i18n::strings(lang);
+        assert!(!RowAction::OpenInNewWindow.label(s).0.is_empty());
+        assert_ne!(s.open_in_new_window, s.open_in_new_tab);
+    }
+}
+
+#[test]
 fn every_menu_shortcut_is_a_spec_the_formatter_knows() {
     let en = crate::i18n::strings(super::Lang::En);
     for action in RowAction::ALL {

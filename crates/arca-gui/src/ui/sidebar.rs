@@ -393,6 +393,7 @@ fn tree(
                                 RowAction::View
                                     | RowAction::OpenInPane
                                     | RowAction::OpenInNewTab
+                                    | RowAction::OpenInNewWindow
                                     | RowAction::Pin
                                     | RowAction::OpenWith
                                     | RowAction::ExtractAll
