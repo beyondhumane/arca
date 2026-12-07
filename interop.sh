@@ -124,8 +124,10 @@ H=$(cd y/src && find . -type f|sort|xargs sha256sum|sha256sum|cut -d' ' -f1)
 $ARCA test out/enc.zip -p "wrong" >/dev/null 2>&1 && ko "Arca accepts a wrong password" || ok "Arca rejects the wrong password"
 $ARCA test out/enc.zip >/dev/null 2>&1 && ko "Arca extracts without the password" || ok "Arca asks for the password"
 # A flipped byte in the ciphertext must fail the HMAC, not come out as content.
+# Halfway through, not at a fixed offset: folder entries come first and their
+# headers are never read, so a fixed offset can miss every file.
 cp out/enc.zip out/enc-bad.zip
-printf '\x5A' | dd of=out/enc-bad.zip bs=1 seek=90 conv=notrunc 2>/dev/null
+printf '\x5A' | dd of=out/enc-bad.zip bs=1 seek=$(($(wc -c < out/enc.zip) / 2)) conv=notrunc 2>/dev/null
 $ARCA test out/enc-bad.zip -p "$PW" >/dev/null 2>&1 && ko "altered ciphertext went unnoticed" || ok "altered ciphertext fails its authentication code"
 
 echo
@@ -166,7 +168,7 @@ ls out/*.arca-new >/dev/null 2>&1 && ko "a half written temporary file was left 
 echo
 echo "E) Corruption detection"
 cp out/a-normal.zip out/corrupt.zip
-printf '\xDE\xAD' | dd of=out/corrupt.zip bs=1 seek=200 conv=notrunc 2>/dev/null
+printf '\xDE\xAD' | dd of=out/corrupt.zip bs=1 seek=$(($(wc -c < out/a-normal.zip) / 2)) conv=notrunc 2>/dev/null
 $ARCA test out/corrupt.zip >/dev/null 2>&1 && ko "corrupt zip not detected" || ok "corruption detected, exits with an error"
 $ARCA test out/a-normal.zip >/dev/null 2>&1 && ok "accepts the intact archive" || ko "rejects a valid archive"
 
