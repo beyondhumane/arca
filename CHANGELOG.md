@@ -1,5 +1,53 @@
 # Changelog
 
+## [1.1.0](https://github.com/beyondhumane/arca/compare/v1.0.0...v1.1.0) (2026-12-07)
+
+
+### Features
+
+* **arca-gui:** animate tabs as they are added and dragged ([7bc5d3b](https://github.com/beyondhumane/arca/commit/7bc5d3bf3b4f5f040c2d030426c6739360d11359))
+* **arca-gui:** let shortcuts be changed in Settings ([d59485a](https://github.com/beyondhumane/arca/commit/d59485abd6e31c579f6797e418bc77f6d6832501))
+* **arca-gui:** open a folder or archive in a new window ([c41c29b](https://github.com/beyondhumane/arca/commit/c41c29baa8a9dc4e36990a13627250388b16268a))
+* **arca-gui:** open a folder or archive in a new window ([54013b4](https://github.com/beyondhumane/arca/commit/54013b4abfabbfffda31c5556e90307c2bfb004e))
+* **arca-gui:** open several places in tabs ([9c5cd30](https://github.com/beyondhumane/arca/commit/9c5cd30f886111ba3cf92b030ed28c6c50ff93be))
+* **arca-gui:** put navigation on the path bar and always show the tabs ([347fcac](https://github.com/beyondhumane/arca/commit/347fcacd7f10d83aa580466434c5854224040a22))
+* **arca-gui:** put the window buttons on the row of tabs ([0c2c00e](https://github.com/beyondhumane/arca/commit/0c2c00e24e25796e9a0f7c7f42bdc83f727ab0aa))
+* **arca-gui:** show the system's file icons, with Arca's as an option ([a65be95](https://github.com/beyondhumane/arca/commit/a65be9577b607ebbee5cd6997e37aea56fcc3383))
+* **arca-icons:** look up file icons on macOS and Linux, at two sizes ([571a9f1](https://github.com/beyondhumane/arca/commit/571a9f18960c2cfc22874089dbdcd417dce58c64))
+
+
+### Bug fixes
+
+* **arca-7z:** keep level-1 Deflate from growing incompressible data ([d71a980](https://github.com/beyondhumane/arca/commit/d71a980020c9948a0adc344d4dea3a99ec3d3d78))
+* **arca-gui:** browse a folder passed on the command line ([848dcb4](https://github.com/beyondhumane/arca/commit/848dcb4f24161d08abde3a4bca9547cfedf8a745))
+* **arca-gui:** centre the footer in windows without the system frame ([16d205b](https://github.com/beyondhumane/arca/commit/16d205bf213d3c717588743d05c1cf45d2211512))
+* **arca-gui:** drop a dragged tab where it is drawn ([ea96973](https://github.com/beyondhumane/arca/commit/ea969735cdd7d9e37cbd579c92f5714551dddca9))
+* **arca-gui:** end names cut short in the list with an ellipsis ([eba3800](https://github.com/beyondhumane/arca/commit/eba380028256605439097319c2718d6d68e5fac9))
+* **arca-gui:** keep Alt+D working from a text box ([17cc68a](https://github.com/beyondhumane/arca/commit/17cc68a33ec56cb594d771c29a18ba3c75c284b7))
+* **arca-gui:** keep empty folders when adding a folder to an archive ([09077eb](https://github.com/beyondhumane/arca/commit/09077eb973f20c5d45486d35492cd4e0dd0ce9b0))
+* **arca-gui:** keep text inside the space it is given ([1c5aa88](https://github.com/beyondhumane/arca/commit/1c5aa88c83e5f0442fb8f13c9a8def28563a373a)), closes [#119](https://github.com/beyondhumane/arca/issues/119) [#113](https://github.com/beyondhumane/arca/issues/113)
+* **arca-gui:** keep the active tab and the new-tab button in view ([c02b79a](https://github.com/beyondhumane/arca/commit/c02b79a432299e7979ef745040f2279ecad51f7c))
+* **arca-gui:** keep the list scrolling while a band or files are held ([0a463d4](https://github.com/beyondhumane/arca/commit/0a463d4dc84574d73e4ea9fa1262efcb59f74d54))
+* **arca-gui:** lay out the Shift+F10 menu like the right-click one ([f0596ce](https://github.com/beyondhumane/arca/commit/f0596cee9ef0701edb086ba3bad3748cfdc7c11a))
+* **arca-gui:** let menus taller than the window scroll inside it ([0ae3b53](https://github.com/beyondhumane/arca/commit/0ae3b53ccb2a3f522831d6e053e21f17ae5557b8))
+* **arca-gui:** let quick double clicks go down folder after folder ([ab2d525](https://github.com/beyondhumane/arca/commit/ab2d52584f91806188ec5b2491d2d79aa794a0a7))
+* **arca-gui:** refine Ukrainian sidebar strings ([fd8161a](https://github.com/beyondhumane/arca/commit/fd8161ad4c720d044b09f168f60fdefbd5c11074))
+* **arca-gui:** rename the selected item with F2, not the one under the cursor ([43db264](https://github.com/beyondhumane/arca/commit/43db26489c0cc459bc85d905031fbb3f8c096fc1)), closes [#112](https://github.com/beyondhumane/arca/issues/112)
+* **arca-gui:** show a menu whole when the window has room for it ([2110b6b](https://github.com/beyondhumane/arca/commit/2110b6b7e93e0990fc3cb0fa79515f6aefcab845))
+* **arca-gui:** stop deselected rows glowing when scrolled back into view ([347b39e](https://github.com/beyondhumane/arca/commit/347b39e3babc57abf5b0a9a820cf469f641f1c33))
+* **arca-shell:** show the Arca icon in the classic context menu ([d7f5f76](https://github.com/beyondhumane/arca/commit/d7f5f76e9874a3bfca5183296be170d193b8249a))
+* **arca-zip:** keep level-1 deflate from growing incompressible data ([c313952](https://github.com/beyondhumane/arca/commit/c313952639ab8d944a729c24dc7e3504d83dc047)), closes [#114](https://github.com/beyondhumane/arca/issues/114)
+* **installer:** never close the Explorer to replace the shell extension ([b925d47](https://github.com/beyondhumane/arca/commit/b925d47fabb95b97e58df17de4a08b7dededfcd3))
+* keep empty directories when creating TAR and ZIP archives ([1919137](https://github.com/beyondhumane/arca/commit/1919137c5e5d63b22704d75756c0ef888dc6c614)), closes [#115](https://github.com/beyondhumane/arca/issues/115)
+* **windows:** stop listing Arca twice under Show more options ([426fc56](https://github.com/beyondhumane/arca/commit/426fc5677b2a190f43f3982bdfe2863b4d1c86b3))
+
+
+### Documentation
+
+* add issue and pull request templates ([7b3ad3c](https://github.com/beyondhumane/arca/commit/7b3ad3c459c612cb3382b6f01fa9272b3fb8760f))
+* add Spanish README and a language switcher to every guide page ([#122](https://github.com/beyondhumane/arca/issues/122)) ([511cb7c](https://github.com/beyondhumane/arca/commit/511cb7c31c4f942f3ea9139e97a908314e83da18))
+* reconcile roadmap, TAR links and bzip2 notes with the code ([#125](https://github.com/beyondhumane/arca/issues/125)) ([ee46e49](https://github.com/beyondhumane/arca/commit/ee46e49ca77156be2cfb6f15fed562ddf92c5a6f))
+
 ## [1.0.0](https://github.com/beyondhumane/arca/compare/v0.10.0...v1.0.0) (2026-11-18)
 
 
