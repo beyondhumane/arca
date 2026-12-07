@@ -65,12 +65,21 @@ fn paint_row_back(
     look: &RowLook,
     p: Palette,
 ) {
-    let checked = ui
-        .ctx()
-        .animate_bool(response.id.with("checked"), look.checked);
-    let hover = ui
-        .ctx()
-        .animate_bool(response.id.with("hover"), response.hovered());
+    // A fade is only kept going for a row that was on show the frame before.
+    // One scrolled back into view would otherwise pick up the fade it left
+    // with and show a ghost of a selection that is long gone.
+    let ctx = ui.ctx();
+    let pass = ctx.cumulative_pass_nr();
+    let seen = response.id.with("seen");
+    let previous = ctx.data_mut(|data| {
+        let previous = data.get_temp::<u64>(seen);
+        data.insert_temp(seen, pass);
+        previous
+    });
+    let time = fade_time(previous, pass, ui.style().animation_time);
+
+    let checked = ctx.animate_bool_with_time(response.id.with("checked"), look.checked, time);
+    let hover = ctx.animate_bool_with_time(response.id.with("hover"), response.hovered(), time);
     let painter = ui.painter();
     if look.open && !look.checked {
         painter.rect_filled(rect, 4, alpha(p.selected, 0.55));
@@ -94,13 +103,50 @@ fn paint_row_back(
     }
 }
 
+/// How long a row's fade runs this pass: the usual time when the row was drawn
+/// the pass before, none when it is just coming back into view.
+pub(crate) fn fade_time(previous: Option<u64>, pass: u64, usual: f32) -> f32 {
+    if previous.is_some_and(|before| before + 1 >= pass) {
+        usual
+    } else {
+        0.0
+    }
+}
+/// Two clicks in a row on the same spot, counted in pairs. egui counts every
+/// click of a quick run, so the third is a triple click and never a double:
+/// going down folder after folder with quick double clicks would stop at the
+/// first. Here the third click starts a new pair.
+pub(crate) fn paired_click(ctx: &egui::Context, response: &egui::Response) -> bool {
+    if !response.clicked_by(egui::PointerButton::Primary) {
+        return false;
+    }
+    let id = egui::Id::new("arca-row-click-pair");
+    let (now, pos) = ctx.input(|i| (i.time, i.pointer.interact_pos()));
+    let delay = ctx.options(|o| o.input_options.max_double_click_delay);
+    let Some(pos) = pos else {
+        return false;
+    };
+    let first = ctx.data(|data| data.get_temp::<(f64, egui::Pos2)>(id));
+    let pair = first.is_some_and(|(at, there)| now - at <= delay && there.distance(pos) <= 6.0);
+    ctx.data_mut(|data| {
+        if pair {
+            data.remove::<(f64, egui::Pos2)>(id);
+        } else {
+            data.insert_temp(id, (now, pos));
+        }
+    });
+    pair
+}
+
 /// Whether the row is one of those being carried, so it can fade while it is.
 fn carried(ctx: &egui::Context, path: &str) -> bool {
     egui::DragAndDrop::payload::<DraggedRows>(ctx)
         .is_some_and(|rows| rows.0.iter().any(|root| root == path))
 }
 
-fn paint_name(ui: &egui::Ui, rect: Rect, row: &Row, look: &RowLook, p: Palette) {
+/// Paints the row's glyph and name, leaving `end` free at the right, and
+/// says whether the name had to be cut.
+fn paint_name(ui: &egui::Ui, rect: Rect, end: f32, row: &Row, look: &RowLook, p: Palette) -> bool {
     let painter = ui.painter_at(rect);
     let glyph = if row.up {
         icon::ARROW_BEND_LEFT_UP
@@ -109,13 +155,27 @@ fn paint_name(ui: &egui::Ui, rect: Rect, row: &Row, look: &RowLook, p: Palette) 
     };
     let glyph_color = if row.is_dir { p.focus } else { p.muted };
     let font = text_font(ui.style(), 1.0);
-    painter.text(
-        rect.left_center() + Vec2::new(6.0, 0.0),
-        Align2::LEFT_CENTER,
-        glyph,
-        super::theme::icon_font(15.0),
-        hex(glyph_color),
-    );
+    let system = (!row.up)
+        .then(|| super::icons::system_icon(ui.ctx(), &row.label, row.is_dir, 16.0))
+        .flatten();
+    match system {
+        Some(texture) => super::icons::paint(
+            &painter,
+            &texture,
+            rect.left_center() + Vec2::new(6.0 + 8.0, 0.0),
+            16.0,
+            look.cut,
+        ),
+        None => {
+            painter.text(
+                rect.left_center() + Vec2::new(6.0, 0.0),
+                Align2::LEFT_CENTER,
+                glyph,
+                super::theme::icon_font(15.0),
+                hex(glyph_color),
+            );
+        }
+    }
     let mut x = rect.left() + 26.0;
     if row.encrypted {
         painter.text(
@@ -128,13 +188,14 @@ fn paint_name(ui: &egui::Ui, rect: Rect, row: &Row, look: &RowLook, p: Palette) 
         x += 16.0;
     }
     let color = if look.cut { p.muted } else { p.text };
-    painter.text(
-        egui::pos2(x, rect.center().y),
-        Align2::LEFT_CENTER,
-        &row.label,
-        font,
+    let name = super::widgets::one_line(ui, &row.label, font, hex(color), rect.right() - end - x);
+    let elided = name.elided;
+    painter.galley(
+        egui::pos2(x, rect.center().y - name.size().y / 2.0),
+        name,
         hex(color),
     );
+    elided
 }
 
 impl Shell {
@@ -284,27 +345,45 @@ impl Shell {
                             ui.label(RichText::new(s.empty_folder).color(hex(p.muted)));
                         }
                         for row in rows.iter().take(SHOWN) {
-                            ui.horizontal(|ui| {
-                                ui.set_height(22.0);
-                                ui.label(
-                                    super::theme::icon_text(kind_glyph(row.kind))
-                                        .size(15.0)
-                                        .color(hex(p.focus)),
-                                );
-                                ui.add(egui::Label::new(&row.label).truncate());
-                                if row.is_dir {
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
+                            egui::containers::Sides::new()
+                                .height(22.0)
+                                .shrink_left()
+                                .truncate()
+                                .show(
+                                    ui,
+                                    |ui| {
+                                        match super::icons::system_icon(
+                                            ui.ctx(),
+                                            &row.label,
+                                            row.is_dir,
+                                            16.0,
+                                        ) {
+                                            Some(texture) => {
+                                                ui.add(
+                                                    egui::Image::new(&texture)
+                                                        .fit_to_exact_size(Vec2::splat(16.0)),
+                                                );
+                                            }
+                                            None => {
+                                                ui.label(
+                                                    super::theme::icon_text(kind_glyph(row.kind))
+                                                        .size(15.0)
+                                                        .color(hex(p.focus)),
+                                                );
+                                            }
+                                        }
+                                        ui.label(&row.label);
+                                    },
+                                    |ui| {
+                                        if row.is_dir {
                                             ui.label(
                                                 super::theme::icon_text(icon::CARET_RIGHT)
                                                     .size(12.0)
                                                     .color(hex(p.muted)),
                                             );
-                                        },
-                                    );
-                                }
-                            });
+                                        }
+                                    },
+                                );
                         }
                         if rows.len() > SHOWN {
                             ui.label(
@@ -621,9 +700,9 @@ impl Shell {
                             ));
                         }
                     }
+                    ui.spacing_mut().item_spacing.y = 0.0;
                     let shown = area.show_rows(ui, self.row_h(), rows.len(), |ui, range| {
                         self.autoscroll(ui);
-                        ui.spacing_mut().item_spacing.y = 0.0;
                         for index in range {
                             let row = &rows[index];
                             let (rect, response) = ui.allocate_exact_size(
@@ -652,7 +731,9 @@ impl Shell {
                                     if self.renaming_here(row) {
                                         self.rename_field(ui, cell.shrink2(Vec2::new(24.0, 1.0)));
                                     } else {
-                                        paint_name(ui, cell, row, &look, p);
+                                        if paint_name(ui, cell, 6.0, row, &look, p) {
+                                            response.clone().on_hover_text(&row.label);
+                                        }
                                     }
                                     continue;
                                 }
@@ -792,72 +873,69 @@ impl Shell {
                 .pane_filter
                 .as_ref()
                 .is_some_and(|(open, _)| *open == pane);
-        let buttons = 28.0 * if closable { 5.0 } else { 4.0 };
+        let title = directory
+            .trim_end_matches('/')
+            .rsplit('/')
+            .next()
+            .filter(|name| !name.is_empty())
+            .unwrap_or(self.controller.root_label())
+            .to_string();
+        let color = if active { p.text } else { p.muted };
         let header = ui.horizontal(|ui| {
-            let title = directory
-                .trim_end_matches('/')
-                .rsplit('/')
-                .next()
-                .filter(|name| !name.is_empty())
-                .unwrap_or(self.controller.root_label())
-                .to_string();
-            let color = if active { p.text } else { p.muted };
             ui.add_space(8.0);
-            ui.allocate_ui_with_layout(
-                egui::vec2((width - buttons - 16.0).max(40.0), 28.0),
-                egui::Layout::left_to_right(egui::Align::Center),
-                |ui| {
-                    ui.add(
-                        egui::Label::new(RichText::new(title).strong().color(hex(color)))
-                            .truncate(),
-                    )
-                },
-            );
             // Hugging the right edge, so they line up from pane to pane
             // however short the names are.
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                ui.add_space(4.0);
-                if closable && icon_button(ui, icon::X, s.close_pane, true).clicked() {
-                    self.pane_action = Some(PaneAction::Close(pane));
-                }
-                if icon_toggle(ui, icon::FUNNEL, s.find_word, true, filtering).clicked() {
-                    self.pane_action = Some(PaneAction::Filter(pane));
-                }
-                ui.menu_button(
-                    super::theme::icon_text(icon::SORT_ASCENDING)
-                        .size(16.0)
-                        .color(hex(p.muted)),
+            egui::containers::Sides::new()
+                .height(28.0)
+                .shrink_left()
+                .truncate()
+                .show(
+                    ui,
+                    |ui| ui.label(RichText::new(title).strong().color(hex(color))),
                     |ui| {
-                        ui.set_min_width(180.0);
-                        for (column, glyph) in [
-                            (SortColumn::Name, icon::TEXT_AA),
-                            (SortColumn::Size, icon::HARD_DRIVES),
-                            (SortColumn::Modified, icon::CLOCK),
-                            (SortColumn::Type, icon::TAG),
-                        ] {
-                            let label = if column == SortColumn::Name {
-                                s.col_name
-                            } else {
-                                Columns::label(column, s)
-                            };
-                            let on = order.0 == column;
-                            if sort_entry(ui, glyph, label, on, order.1).clicked() {
-                                let ascending = if on { !order.1 } else { true };
-                                self.controller.set_pane_order(pane, (column, ascending));
-                            }
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        ui.add_space(4.0);
+                        if closable && icon_button(ui, icon::X, s.close_pane, true).clicked() {
+                            self.pane_action = Some(PaneAction::Close(pane));
+                        }
+                        if icon_toggle(ui, icon::FUNNEL, s.find_word, true, filtering).clicked() {
+                            self.pane_action = Some(PaneAction::Filter(pane));
+                        }
+                        ui.menu_button(
+                            super::theme::icon_text(icon::SORT_ASCENDING)
+                                .size(16.0)
+                                .color(hex(p.muted)),
+                            |ui| {
+                                ui.set_min_width(180.0);
+                                for (column, glyph) in [
+                                    (SortColumn::Name, icon::TEXT_AA),
+                                    (SortColumn::Size, icon::HARD_DRIVES),
+                                    (SortColumn::Modified, icon::CLOCK),
+                                    (SortColumn::Type, icon::TAG),
+                                ] {
+                                    let label = if column == SortColumn::Name {
+                                        s.col_name
+                                    } else {
+                                        Columns::label(column, s)
+                                    };
+                                    let on = order.0 == column;
+                                    if sort_entry(ui, glyph, label, on, order.1).clicked() {
+                                        let ascending = if on { !order.1 } else { true };
+                                        self.controller.set_pane_order(pane, (column, ascending));
+                                    }
+                                }
+                            },
+                        )
+                        .response
+                        .named_menu(s.sort_word);
+                        if icon_button(ui, icon::ARROW_UP, s.up, can_go_up).clicked() {
+                            self.pane_action = Some(PaneAction::Up(pane));
+                        }
+                        if icon_button(ui, icon::ARROW_CLOCKWISE, s.reload_word, true).clicked() {
+                            self.pane_action = Some(PaneAction::Reload(pane));
                         }
                     },
-                )
-                .response
-                .named_menu(s.sort_word);
-                if icon_button(ui, icon::ARROW_UP, s.up, can_go_up).clicked() {
-                    self.pane_action = Some(PaneAction::Up(pane));
-                }
-                if icon_button(ui, icon::ARROW_CLOCKWISE, s.reload_word, true).clicked() {
-                    self.pane_action = Some(PaneAction::Reload(pane));
-                }
-            });
+                );
         });
         let rect = header.response.rect;
         let span = egui::Rangef::new(rect.left(), rect.left() + width);
@@ -970,7 +1048,10 @@ impl Shell {
                 if self.renaming_here(row) && active {
                     self.rename_field(ui, rect.shrink2(Vec2::new(24.0, 1.0)));
                 } else {
-                    paint_name(ui, rect.shrink2(Vec2::new(0.0, 0.0)), row, &look, p);
+                    let end = if row.is_dir && !row.up { 24.0 } else { 6.0 };
+                    if paint_name(ui, rect, end, row, &look, p) {
+                        response.clone().on_hover_text(&row.label);
+                    }
                 }
                 if row.is_dir && !row.up {
                     ui.painter().text(
@@ -1111,16 +1192,7 @@ impl Shell {
                 }
             }
         }
-        if let Some(marquee) = self.marquee.as_ref().filter(|m| m.pane == pane) {
-            let swept = response.rect.intersects(marquee.rect());
-            let want = marquee.base.get(index).copied().unwrap_or(false) || swept;
-            if want != checked && !row.up && idle {
-                self.controller.dispatch(AppAction::SetChecked {
-                    row: row.clone(),
-                    value: want,
-                });
-            }
-        }
+        let opened = paired_click(ui.ctx(), response);
         let modifiers = ui.input(|i| i.modifiers);
         let activate = |shell: &mut Shell| {
             if let Some(pane) = pane {
@@ -1144,7 +1216,7 @@ impl Shell {
                 self.select_row(index, modifiers);
             }
         }
-        if response.double_clicked() && idle {
+        if opened && idle {
             activate(self);
             if row.up {
                 self.controller.dispatch(AppAction::Up);
@@ -1193,6 +1265,10 @@ impl Shell {
     }
 
     pub(super) fn row_menu(&mut self, ui: &mut egui::Ui, row: Option<&Row>, index: usize) {
+        super::widgets::fitted(ui, |ui| self.row_menu_items(ui, row, index));
+    }
+
+    fn row_menu_items(&mut self, ui: &mut egui::Ui, row: Option<&Row>, index: usize) {
         let s = self.controller.s();
         let idle = self.background_idle();
         let writable = self.controller.can_change();
@@ -1234,7 +1310,7 @@ impl Shell {
                 RowAction::CopyNames if on_disk => s.copy_name,
                 _ => label,
             };
-            let keys = super::dialogs::shortcut_label(
+            let keys = self.keymap.label_for(
                 if on_disk && action == RowAction::Delete {
                     "shift-delete"
                 } else {
@@ -1306,12 +1382,14 @@ impl Shell {
                 if apps.is_empty() {
                     ui.label(RichText::new(s.no_opener).color(hex(p.muted)));
                 }
-                for app in &apps {
-                    if menu_entry(ui, icon::APP_WINDOW, &app.name, "", true).clicked() {
-                        self.controller.open_with(path, Some(app));
-                        ui.close();
+                super::widgets::fitted(ui, |ui| {
+                    for app in &apps {
+                        if menu_entry(ui, icon::APP_WINDOW, &app.name, "", true).clicked() {
+                            self.controller.open_with(path, Some(app));
+                            ui.close();
+                        }
                     }
-                }
+                });
             });
         });
         true
@@ -1324,6 +1402,83 @@ impl Shell {
         self.blank_events(response, pane, painter);
     }
 
+    /// egui leaves a scroll area alone while anything is being dragged, which
+    /// froze the list under a band or under carried rows. While one is held
+    /// over this list it scrolls by the wheel and by the pointer resting near
+    /// its top or bottom edge, and a band picks rows by where they sit in the
+    /// whole list, so rows scrolled out of view keep the right state.
+    fn drag_scroll(
+        &mut self,
+        ui: &egui::Ui,
+        shown: &egui::scroll_area::ScrollAreaOutput<()>,
+        pane: Option<usize>,
+    ) {
+        let inner = shown.inner_rect;
+        let sweeping = self.marquee.as_ref().is_some_and(|m| m.pane == pane);
+        let (wheel, pos, dt, held) = ui.input(|i| {
+            (
+                i.smooth_scroll_delta().y,
+                i.pointer.latest_pos(),
+                i.stable_dt.min(0.1),
+                i.pointer.primary_down(),
+            )
+        });
+        let carrying = self.carrying && held && pos.is_some_and(|pos| inner.contains(pos));
+        if !sweeping && !carrying {
+            return;
+        }
+        let edge = pos.map_or(0.0, |pos| edge_speed(pos.y, inner.top(), inner.bottom()));
+        let delta = edge * dt - wheel;
+        let max = (shown.content_size.y - inner.height()).max(0.0);
+        let mut state = shown.state;
+        let offset = (state.offset.y + delta).clamp(0.0, max);
+        if offset != state.offset.y {
+            state.offset.y = offset;
+            state.store(ui.ctx(), shown.id);
+        }
+        if edge != 0.0 {
+            ui.ctx().request_repaint();
+        }
+        if !sweeping || !self.background_idle() {
+            return;
+        }
+        let rows = match pane {
+            Some(pane) => self.controller.pane_rows(pane),
+            None => self.controller.visible_rows(),
+        };
+        let height = self.row_h();
+        let Some(marquee) = self.marquee.as_mut() else {
+            return;
+        };
+        marquee.start.get_or_insert(offset);
+        marquee.offset = offset;
+        let band = marquee.rect();
+        let (low, high) = (
+            band.top() - inner.top() + offset,
+            band.bottom() - inner.top() + offset,
+        );
+        let mut changes = Vec::new();
+        for (index, row) in rows.iter().enumerate() {
+            if row.up {
+                continue;
+            }
+            let top = index as f32 * height;
+            let swept = top <= high && low <= top + height;
+            let want = marquee.base.get(index).copied().unwrap_or(false) || swept;
+            let checked = match pane {
+                Some(pane) => self.controller.pane_is_checked(pane, row),
+                None => self.controller.is_checked(row),
+            };
+            if want != checked {
+                changes.push((row.clone(), want));
+            }
+        }
+        for (row, value) in changes {
+            self.controller
+                .dispatch(AppAction::SetChecked { row, value });
+        }
+    }
+
     /// The part of a scroll area under its last row. The area keeps the
     /// whole height, so nothing is left to allocate after it; the blank is
     /// worked out from what it shows and gets the same menu as empty space.
@@ -1333,10 +1488,17 @@ impl Shell {
         shown: &egui::scroll_area::ScrollAreaOutput<()>,
         pane: Option<usize>,
     ) {
+        self.drag_scroll(ui, shown, pane);
         let inner = shown.inner_rect;
-        let used = (shown.content_size.y - shown.state.offset.y).max(0.0);
-        let blank =
-            egui::Rect::from_min_max(egui::pos2(inner.left(), inner.top() + used), inner.max);
+        let offset = shown.state.offset.y;
+        let used = (shown.content_size.y - offset).max(0.0);
+        // A band keeps the whole list as its handle: once it has scrolled the
+        // rows down over the blank, the drag would otherwise lose its widget.
+        let blank = if self.marquee.as_ref().is_some_and(|m| m.pane == pane) {
+            inner
+        } else {
+            egui::Rect::from_min_max(egui::pos2(inner.left(), inner.top() + used), inner.max)
+        };
         if blank.height() < 1.0 {
             return;
         }
@@ -1386,6 +1548,8 @@ impl Shell {
                     to: from,
                     pane,
                     base,
+                    start: None,
+                    offset: 0.0,
                 });
             }
         }
@@ -1444,6 +1608,24 @@ pub(crate) fn column_slots(
         first,
         ((room + gap) / fit as f32 - gap).max(wanted.min(room)),
     )
+}
+
+/// How fast a list scrolls, in points a second, with something held near the
+/// top or bottom of it: nothing outside the strip along each edge, and faster
+/// the deeper the pointer goes into it or past it.
+pub(crate) fn edge_speed(y: f32, top: f32, bottom: f32) -> f32 {
+    const STRIP: f32 = 28.0;
+    const PACE: f32 = 20.0;
+    const FASTEST: f32 = 2400.0;
+    let strip = STRIP.min((bottom - top) / 3.0).max(0.0);
+    let depth = if y < top + strip {
+        y - (top + strip)
+    } else if y > bottom - strip {
+        y - (bottom - strip)
+    } else {
+        0.0
+    };
+    (depth * PACE).clamp(-FASTEST, FASTEST)
 }
 
 /// Whether one click on a row opens it as a folder rather than selecting it.

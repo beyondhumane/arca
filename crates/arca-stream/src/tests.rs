@@ -726,4 +726,66 @@ mod gzip_tests {
         assert!(!handles(Format::TarGz));
         assert!(handles(Format::Gz));
     }
+
+    fn noise(len: usize) -> Vec<u8> {
+        let mut x = 0x2545_f491_4f6c_dd1du64;
+        let mut out = Vec::with_capacity(len);
+        while out.len() < len {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            out.extend_from_slice(&x.to_le_bytes());
+        }
+        out.truncate(len);
+        out
+    }
+
+    fn packed(data: &[u8], level: Level, tar: bool) -> Vec<u8> {
+        if tar {
+            let mut g = gzip(Vec::new(), level).unwrap();
+            for part in data.chunks(100_000) {
+                g.write_all(part).unwrap();
+            }
+            g.finish().unwrap()
+        } else {
+            let mut g = encoder(Vec::new(), Format::Gz, level, 0, None).unwrap();
+            for part in data.chunks(100_000) {
+                g.write_all(part).unwrap();
+            }
+            g.finish().unwrap()
+        }
+    }
+
+    #[test]
+    fn the_fastest_level_never_outgrows_storing() {
+        let data = noise(3 << 20);
+        for tar in [false, true] {
+            let stored = packed(&data, Level::STORE, tar);
+            let fast = packed(&data, Level::FAST, tar);
+            assert!(
+                fast.len() <= stored.len() + 64,
+                "{} bytes at level 1 against {} stored",
+                fast.len(),
+                stored.len()
+            );
+            assert_eq!(in_memory(&fast).unwrap(), data);
+            assert_eq!(in_memory(&stored).unwrap(), data);
+        }
+    }
+
+    #[test]
+    fn the_header_is_the_one_flate2_wrote() {
+        for n in [0, 1, 2, 6, 9] {
+            let level = Level::new(n);
+            let ours = packed(b"header", level, true);
+            let mut theirs =
+                flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::new(n.into()));
+            theirs.write_all(b"header").unwrap();
+            let theirs = theirs.finish().unwrap();
+            assert_eq!(ours[..10], theirs[..10], "level {n}");
+            assert_eq!(ours[ours.len() - 8..], theirs[theirs.len() - 8..]);
+            assert_eq!(in_memory(&ours).unwrap(), b"header");
+        }
+        assert_eq!(in_memory(&packed(b"", Level::FAST, false)).unwrap(), b"");
+    }
 }

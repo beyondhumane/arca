@@ -45,6 +45,10 @@ mod rar_tests;
 #[cfg(test)]
 mod sevenz_tests;
 mod state;
+mod tabs;
+#[cfg(test)]
+mod tabs_tests;
+pub(crate) use tabs::TabLabel;
 #[cfg(test)]
 mod xz_tests;
 pub(crate) use actions::*;
@@ -84,6 +88,7 @@ pub(crate) struct AppController {
     checksums: hashes::ChecksumState,
     compare: compare::CompareState,
     benchmark: bench::BenchState,
+    tabs: tabs::Tabs,
 }
 
 /// Rows already built, so that drawing a frame does not build them again. A
@@ -918,6 +923,7 @@ impl AppController {
             checksums: Default::default(),
             compare: Default::default(),
             benchmark: Default::default(),
+            tabs: tabs::Tabs::new(format),
             state: AppState {
                 view: View::Browse,
                 settings,
@@ -1242,6 +1248,11 @@ impl AppController {
     pub(crate) fn undo_last(&mut self) {
         if self.blocked() {
             return;
+        }
+        if let Some((archive, _)) = &self.state.undo {
+            if let Some(tab) = self.tab_showing(archive) {
+                self.switch_tab(tab);
+            }
         }
         let Some((archive, word)) = self.state.undo.take() else {
             return;

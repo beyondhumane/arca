@@ -467,3 +467,80 @@ fn single_streams_and_zip_containers_still_cannot_change() {
     assert!(!can_edit(&password));
     assert!(can_edit(&delete(&room.path("a.tar.gz"), &["x"], None)));
 }
+
+#[test]
+fn a_folder_added_to_an_archive_keeps_its_empty_folders() {
+    let mut formats = tar_formats();
+    formats.extend([Format::Zip, Format::SevenZ]);
+    for format in formats {
+        let room = Room::new();
+        let base = room.path("base");
+        fs::create_dir_all(&base).unwrap();
+        fs::write(base.join("old.txt"), b"old").unwrap();
+        let archive = room.path(&format!("box.{}", format.extension()));
+        compress(
+            &archive,
+            &[base],
+            format,
+            Codec::Deflate,
+            Level::FAST,
+            GO,
+            (None, false),
+        )
+        .unwrap();
+
+        let drop = room.path("drop");
+        fs::create_dir_all(drop.join("empty")).unwrap();
+        fs::create_dir_all(drop.join("a/b/deeper")).unwrap();
+        fs::write(drop.join("a/f.txt"), b"file").unwrap();
+        let said = run(add(&archive, vec![drop], "", None)).unwrap();
+        assert_eq!(said, "1 added", "{format:?}: only files are counted");
+
+        let (entries, _) = list_entries(&archive, None, GO).unwrap();
+        for folder in ["drop/empty", "drop/a/b/deeper"] {
+            assert!(
+                entries
+                    .iter()
+                    .any(|e| e.is_dir && e.name.trim_end_matches('/') == folder),
+                "{format:?}: {folder} in {:?}",
+                entries.iter().map(|e| &e.name).collect::<Vec<_>>()
+            );
+        }
+        let out = room.path("out");
+        extract(&archive, &out, &[], GO, &|_| Answer::Replace, None).unwrap();
+        assert!(out.join("drop/empty").is_dir(), "{format:?}");
+        assert!(out.join("drop/a/b/deeper").is_dir(), "{format:?}");
+        assert_eq!(fs::read(out.join("drop/a/f.txt")).unwrap(), b"file");
+        assert_eq!(fs::read(out.join("base/old.txt")).unwrap(), b"old");
+        assert!(leftovers(&room).is_empty());
+    }
+}
+
+#[test]
+fn an_empty_folder_alone_can_be_added() {
+    let room = Room::new();
+    let base = room.path("base");
+    fs::create_dir_all(&base).unwrap();
+    fs::write(base.join("old.txt"), b"old").unwrap();
+    let archive = room.path("box.zip");
+    compress(
+        &archive,
+        &[base],
+        Format::Zip,
+        Codec::Deflate,
+        Level::FAST,
+        GO,
+        (None, false),
+    )
+    .unwrap();
+    let lonely = room.path("lonely");
+    fs::create_dir_all(&lonely).unwrap();
+    assert_eq!(
+        run(add(&archive, vec![lonely], "base/", None)).unwrap(),
+        "1 added"
+    );
+    let (entries, _) = list_entries(&archive, None, GO).unwrap();
+    assert!(entries
+        .iter()
+        .any(|e| e.is_dir && e.name.trim_end_matches('/') == "base/lonely"));
+}

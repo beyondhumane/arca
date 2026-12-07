@@ -11,6 +11,8 @@ keywords: keys shortcuts hotkeys keyboard ctrl alt
 
 List commands apply to the active pane. Text fields and dialogs retain their editing keys.
 
+These are the keys Arca comes with. Every command in the list below that has Ctrl, Alt or a function key, and the folder tree, which has none out of the box, can be given other keys in **Settings > Keyboard shortcuts**: choose **Change** and press the new keys. Keys taken from another command leave it, and Arca says which. The keys that type, move through the list, copy and paste, switch to a numbered tab or change the text size stay fixed, and Ctrl+Alt combinations are refused because many keyboards use them as AltGr.
+
 | Keys | Action |
 | --- | --- |
 | <kbd>Up</kbd> <kbd>Down</kbd> <kbd>PageUp</kbd> <kbd>PageDown</kbd> <kbd>Home</kbd> <kbd>End</kbd> | Move the cursor |
@@ -26,12 +28,13 @@ List commands apply to the active pane. Text fields and dialogs retain their edi
 | <kbd>Ctrl+C</kbd> <kbd>Ctrl+X</kbd> <kbd>Ctrl+V</kbd> | Copy, cut and paste files, shared with the system file manager on Windows and Linux |
 | <kbd>Ctrl+Shift+C</kbd> | Copy selected names as text |
 | <kbd>Ctrl+F</kbd> | Show and focus the active pane's filter |
+| <kbd>Ctrl+K</kbd> | Search inside archives and folders |
 | <kbd>Ctrl+L</kbd> <kbd>Alt+D</kbd> <kbd>F4</kbd> | Type a path in the path bar |
 | <kbd>F2</kbd> | Rename the selected file or folder, on disk or in a ZIP, TAR or 7z archive |
 | <kbd>F3</kbd> | Enable integrated preview for the cursor file |
-| <kbd>Ctrl+T</kbd> | Test the archive |
+| <kbd>Alt+T</kbd> | Test the archive |
 | <kbd>Ctrl+I</kbd> | Invert visible selection in the active pane |
-| <kbd>F5</kbd> | Reload the archive |
+| <kbd>F5</kbd> <kbd>Ctrl+R</kbd> | Reload the archive or the folder |
 | <kbd>Delete</kbd> | Confirm deletion of selected entries in a ZIP, TAR or 7z archive |
 | <kbd>Ctrl+Z</kbd> | Undo the last supported archive modification |
 | <kbd>Alt+W</kbd> | Extract here |
@@ -39,10 +42,16 @@ List commands apply to the active pane. Text fields and dialogs retain their edi
 | <kbd>Ctrl+D</kbd> | Duplicate the selected files and folders (on disk) |
 | <kbd>Alt+Enter</kbd> | Properties of the cursor row, or of the folder when there is none (on disk) |
 | <kbd>Alt+P</kbd> | Show or hide the preview panel |
-| <kbd>Ctrl+W</kbd> | Close the window |
+| <kbd>Ctrl+T</kbd> | Open a new tab on the current folder |
+| <kbd>Ctrl+W</kbd> | Close the tab, or the window when it is the only one |
+| <kbd>Ctrl+Tab</kbd> <kbd>Ctrl+Shift+Tab</kbd> <kbd>Ctrl+PageDown</kbd> <kbd>Ctrl+PageUp</kbd> | Next or previous tab |
+| <kbd>Ctrl+1</kbd>…<kbd>Ctrl+8</kbd> <kbd>Ctrl+9</kbd> | Go to that tab, or to the last one |
 | <kbd>+</kbd> <kbd>-</kbd> | Select or deselect by filename mask |
 | <kbd>Tab</kbd> <kbd>Shift+Tab</kbd> | Move between focusable controls and panes |
 | <kbd>Shift+F10</kbd> | Open the menu of the row under the cursor, or of the folder when there is none |
+| <kbd>Ctrl+H</kbd> | Show or hide hidden files |
+| <kbd>F11</kbd> | Full screen |
+| <kbd>Ctrl+,</kbd> | Settings |
 | <kbd>F1</kbd> | Shortcut help |
 | <kbd>Esc</kbd> | Dismiss the active dialog or inline edit; otherwise take back a pending cut, and then clear the selection |
 

@@ -11,6 +11,7 @@ description = "Flujos gzip, XZ, bzip2 y Zstandard sueltos o con un TAR dentro"
 arca-core.workspace = true
 arca-tar.workspace = true
 arca-xz.workspace = true
+arca-zip.workspace = true
 bzip2.workspace = true
 flate2.workspace = true
 # Zstandard es libzstd, C, y entra con la misma bandera que en arca-zip.

@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod aes;
+pub mod deflate;
 pub mod pages;
 mod reader;
 mod repair;
@@ -13,8 +14,6 @@ pub use reader::ExtractionReader;
 pub use repair::{repair, repair_with, Recovered, Repaired, Skipped};
 
 use arca_core::{limits, Codec, Cursor, Entry, Error, Level, Method, Result};
-use flate2::write::DeflateEncoder;
-use flate2::Compression;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 
 const SIG_EOCD: u32 = 0x0605_4b50;
@@ -1838,7 +1837,7 @@ fn compress_stream<R: Read, S: Write>(
             uncompressed += n as u64;
         },
         Method::Deflate => {
-            let mut enc = DeflateEncoder::new(counter, Compression::new(level.to_flate2()));
+            let mut enc = deflate::deflater(counter, level);
             loop {
                 let n = data.read(&mut buf)?;
                 if n == 0 {
@@ -2355,7 +2354,7 @@ fn deflate_block(data: &[u8], level: Level) -> Result<Vec<u8>> {
             }
         }
     }
-    let mut e = DeflateEncoder::new(Vec::new(), Compression::new(level.to_flate2()));
+    let mut e = deflate::deflater(Vec::new(), level);
     e.write_all(data)?;
     Ok(e.finish()?)
 }
@@ -2399,6 +2398,9 @@ pub fn compress_block(data: &[u8], codec: Codec, level: Level) -> Result<(Vec<u8
 /// The size is here because the scheduling has to know it before anything is
 /// read, and the time because an archive that forgets when a file was written
 /// has lost something the file had.
+///
+/// A name ending in `/` is a folder, stored as an entry of its own so that an
+/// empty one is not lost; nothing is read from its path.
 pub struct Source {
     pub path: std::path::PathBuf,
     pub name: String,
@@ -2633,21 +2635,30 @@ fn write_in_parallel<W: Write + Seek>(
     let threads = resolve_threads(threads);
     let cap = IN_FLIGHT_PER_THREAD * threads as u64;
     w.stream_threads = threads;
-    let weights: Vec<u64> = files.iter().map(|s| s.size.min(cap)).collect();
+    let folder = |s: &Source| s.name.ends_with('/');
+    let weights: Vec<u64> = files
+        .iter()
+        .map(|s| if folder(s) { 0 } else { s.size.min(cap) })
+        .collect();
     let mut bytes = 0u64;
 
     let compress = |i: usize| -> Result<Ready> {
         let s = &files[i];
-        if s.size > cap {
-            return Ok(Ready::Stream);
-        }
-        let data = std::fs::read(&s.path)?;
-        let (c, m, crc) = compress_block(&data, s.codec, s.level)?;
-        let size = data.len() as u64;
-        drop(data);
-        let c = match password {
-            Some(pw) => seal_block(&c, pw)?,
-            None => c,
+        let (c, m, crc, size) = if folder(s) {
+            (Vec::new(), Method::Store, 0, 0)
+        } else {
+            if s.size > cap {
+                return Ok(Ready::Stream);
+            }
+            let data = std::fs::read(&s.path)?;
+            let (c, m, crc) = compress_block(&data, s.codec, s.level)?;
+            let size = data.len() as u64;
+            drop(data);
+            let c = match password {
+                Some(pw) => seal_block(&c, pw)?,
+                None => c,
+            };
+            (c, m, crc, size)
         };
         if !notify(done.fetch_add(1, Ordering::Relaxed) + 1, total, &s.name) {
             return Err(Error::Cancelled);
@@ -2669,8 +2680,8 @@ fn write_in_parallel<W: Write + Seek>(
             }
             Ready::Block(c, m, crc, size) => {
                 match password {
-                    Some(_) => w.add_sealed(&s.name, &c, size, m, Some(s.mtime))?,
-                    None => w.add_compressed(&s.name, &c, crc, size, m, Some(s.mtime))?,
+                    Some(_) if !folder(s) => w.add_sealed(&s.name, &c, size, m, Some(s.mtime))?,
+                    _ => w.add_compressed(&s.name, &c, crc, size, m, Some(s.mtime))?,
                 }
                 bytes += size;
             }
@@ -3052,6 +3063,70 @@ mod tests {
         let r = extract_entry(&mut IoCursor::new(buf), &e, &mut out);
         assert!(r.is_err(), "{r:?}");
         assert_eq!(out.len(), 1001);
+    }
+
+    #[test]
+    fn folders_are_written_as_entries_of_their_own() {
+        let room = std::env::temp_dir().join(format!("arca-folders-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&room);
+        std::fs::create_dir_all(room.join("d/empty")).unwrap();
+        std::fs::write(room.join("d/a.txt"), b"inside").unwrap();
+        let source = |name: &str, path: &str, size: u64| Source {
+            path: room.join(path),
+            name: name.into(),
+            size,
+            mtime: 1_700_000_000,
+            codec: Codec::Deflate,
+            level: Level::NORMAL,
+        };
+        let files = [
+            source("d/", "d", 4096),
+            source("d/a.txt", "d/a.txt", 6),
+            source("d/empty/", "d/empty", 0),
+        ];
+        for password in [None, Some("folder password")] {
+            let out = room.join("out.zip");
+            create_zip(&out, &files, 2, password, &|_, _, _| true).unwrap();
+            let mut archive = ZipArchive::open(std::fs::File::open(&out).unwrap()).unwrap();
+            let names: Vec<_> = archive.entries().iter().map(|e| e.name.clone()).collect();
+            assert_eq!(names, ["d/", "d/a.txt", "d/empty/"]);
+            for i in [0, 2] {
+                let e = &archive.entries()[i];
+                assert!(e.is_dir && !e.encrypted && e.size == 0 && e.compressed_size == 0);
+            }
+            assert_eq!(archive.entries()[1].encrypted, password.is_some());
+            let mut body = Vec::new();
+            archive.extract_to_with(1, &mut body, password).unwrap();
+            assert_eq!(body, b"inside");
+        }
+        std::fs::remove_dir_all(&room).unwrap();
+    }
+
+    #[test]
+    fn a_fast_entry_that_will_not_compress_is_no_bigger_than_stored() {
+        let mut x = 0x9e37_79b9_7f4a_7c15u64;
+        let body: Vec<u8> = (0..(2 << 20) / 8)
+            .flat_map(|_| {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                x.to_le_bytes()
+            })
+            .collect();
+        let limit = body.len() + 5 * body.len().div_ceil(0xffff) + 64;
+        let mut w = ZipWriter::new(IoCursor::new(Vec::new()));
+        w.add("noise.bin", &body[..], Codec::Deflate, Level::FAST, None)
+            .unwrap();
+        let buf = w.finish().unwrap().into_inner();
+        let a = ZipArchive::open(IoCursor::new(buf.clone())).unwrap();
+        let e = a.entries()[0].clone();
+        assert!(e.compressed_size as usize <= limit, "{}", e.compressed_size);
+        let mut out = Vec::new();
+        extract_entry(&mut IoCursor::new(buf), &e, &mut out).unwrap();
+        assert_eq!(out, body);
+
+        let (block, ..) = compress_block(&body, Codec::Deflate, Level::FAST).unwrap();
+        assert!(block.len() <= limit, "{}", block.len());
     }
 
     fn eocd_field(buf: &[u8], at: usize) -> usize {

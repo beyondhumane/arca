@@ -2,9 +2,15 @@
 // file manager next to it rather than like a program with its own opinions.
 //
 // The name is all that goes in. Entries inside an archive do not exist on
-// disk, so nothing here may touch the filesystem: the lookup is by extension
-// alone, and on Windows that is exactly what SHGFI_USEFILEATTRIBUTES means.
-#![cfg_attr(not(windows), forbid(unsafe_code))]
+// disk, so nothing here may touch the archive's files: the lookup is by
+// extension alone, and on Windows that is exactly what SHGFI_USEFILEATTRIBUTES
+// means.
+#![cfg_attr(not(any(windows, target_os = "macos")), forbid(unsafe_code))]
+
+#[cfg(any(test, all(unix, not(target_os = "macos"))))]
+mod freedesktop;
+#[cfg(target_os = "macos")]
+mod mac;
 
 /// An icon as straight RGBA, ready to hand to a texture.
 pub struct Icon {
@@ -26,24 +32,10 @@ pub fn cache_key(name: &str, is_dir: bool) -> String {
     }
 }
 
-#[cfg(not(windows))]
-pub fn lookup(_name: &str, _is_dir: bool) -> Option<Icon> {
-    // No single call answers this off Windows, and the two platforms left cost
-    // very different amounts.
-    //
-    // macOS is the cheaper one: NSWorkspace has iconForContentType, so it is
-    // roughly this file again through objc2, plus turning an NSImage into
-    // pixels.
-    //
-    // Linux has no such call at all. It takes four steps, each its own
-    // dependency: extension to MIME type, MIME type to an icon name by the
-    // freedesktop rule, icon name to a file by walking the current theme and
-    // whatever it inherits, and finally rasterising the SVG that usually comes
-    // out. That last one alone pulls in a renderer. It also depends on a theme
-    // being installed and varies by desktop, so it can quietly return nothing
-    // on a machine that is working perfectly well.
-    //
-    // Until one of those earns its keep, the window draws its own.
+/// The desktop's icon for `name`, about `px` pixels square. Windows answers
+/// in its two stock sizes, 16 and 32; the others draw at the size asked.
+#[cfg(not(any(windows, unix)))]
+pub fn lookup(_name: &str, _is_dir: bool, _px: u32) -> Option<Icon> {
     None
 }
 
@@ -54,9 +46,9 @@ pub fn lookup(_name: &str, _is_dir: bool) -> Option<Icon> {
 // The tests caught it, where .toml worked and .txt did not depending on which
 // test ran alongside. One owner, one answer, and the round trip does not
 // matter because callers cache by extension.
-#[cfg(windows)]
-pub fn lookup(name: &str, is_dir: bool) -> Option<Icon> {
-    match ask(name, is_dir, false)? {
+#[cfg(any(windows, unix))]
+pub fn lookup(name: &str, is_dir: bool, px: u32) -> Option<Icon> {
+    match ask(name, is_dir, px, false)? {
         Answer::Picture(icon) => icon,
         Answer::Words(_) => None,
     }
@@ -72,44 +64,63 @@ pub fn type_name(_name: &str, _is_dir: bool) -> Option<String> {
 
 #[cfg(windows)]
 pub fn type_name(name: &str, is_dir: bool) -> Option<String> {
-    match ask(name, is_dir, true)? {
+    match ask(name, is_dir, 16, true)? {
         Answer::Words(text) => text,
         Answer::Picture(_) => None,
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, unix))]
 enum Answer {
     Picture(Option<Icon>),
+    #[cfg_attr(not(windows), allow(dead_code))]
     Words(Option<String>),
 }
 
 #[cfg(windows)]
-fn ask(name: &str, is_dir: bool, words: bool) -> Option<Answer> {
-    use std::sync::mpsc::{channel, Sender};
-    use std::sync::OnceLock;
+fn answer(name: &str, is_dir: bool, px: u32, words: bool) -> Answer {
+    if words {
+        Answer::Words(windows_impl::type_name(name, is_dir))
+    } else {
+        Answer::Picture(windows_impl::lookup(name, is_dir, px > 16))
+    }
+}
 
-    type Question = (String, bool, bool, Sender<Answer>);
-    static ASK: OnceLock<Sender<Question>> = OnceLock::new();
+#[cfg(target_os = "macos")]
+fn answer(name: &str, is_dir: bool, px: u32, _words: bool) -> Answer {
+    Answer::Picture(mac::lookup(name, is_dir, px))
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn answer(name: &str, is_dir: bool, px: u32, _words: bool) -> Answer {
+    Answer::Picture(freedesktop::system().lookup(name, is_dir, px))
+}
+
+#[cfg(any(windows, unix))]
+fn ask(name: &str, is_dir: bool, px: u32, words: bool) -> Option<Answer> {
+    use std::sync::mpsc::{channel, Sender};
+    use std::sync::{Mutex, OnceLock};
+
+    type Question = (String, bool, u32, bool, Sender<Answer>);
+    static ASK: OnceLock<Mutex<Sender<Question>>> = OnceLock::new();
 
     let ask = ASK.get_or_init(|| {
         let (tx, rx) = channel::<Question>();
         std::thread::spawn(move || {
+            #[cfg(windows)]
             windows_impl::start_com();
-            for (name, is_dir, words, reply) in rx {
-                let answer = if words {
-                    Answer::Words(windows_impl::type_name(&name, is_dir))
-                } else {
-                    Answer::Picture(windows_impl::lookup(&name, is_dir))
-                };
-                let _ = reply.send(answer);
+            for (name, is_dir, px, words, reply) in rx {
+                let _ = reply.send(answer(&name, is_dir, px, words));
             }
         });
-        tx
+        Mutex::new(tx)
     });
 
     let (tx, rx) = channel();
-    ask.send((name.to_string(), is_dir, words, tx)).ok()?;
+    ask.lock()
+        .ok()?
+        .send((name.to_string(), is_dir, px.clamp(1, 256), words, tx))
+        .ok()?;
     rx.recv().ok()
 }
 
@@ -122,7 +133,7 @@ mod windows_impl {
     use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL};
     use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
     use windows::Win32::UI::Shell::{
-        SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_SMALLICON, SHGFI_TYPENAME,
+        SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGFI_SMALLICON, SHGFI_TYPENAME,
         SHGFI_USEFILEATTRIBUTES,
     };
     use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, HICON, ICONINFO};
@@ -140,7 +151,7 @@ mod windows_impl {
         s.encode_utf16().chain(std::iter::once(0)).collect()
     }
 
-    pub fn lookup(name: &str, is_dir: bool) -> Option<Icon> {
+    pub fn lookup(name: &str, is_dir: bool, large: bool) -> Option<Icon> {
         // A bare name, never a path: a caller must not be able to make this
         // reach into the filesystem by passing something absolute.
         let leaf = name.rsplit(['/', '\\']).next().unwrap_or(name);
@@ -163,7 +174,13 @@ mod windows_impl {
                 attrs,
                 Some(&mut info),
                 std::mem::size_of::<SHFILEINFOW>() as u32,
-                SHGFI_ICON | SHGFI_SMALLICON | SHGFI_USEFILEATTRIBUTES,
+                SHGFI_ICON
+                    | if large {
+                        SHGFI_LARGEICON
+                    } else {
+                        SHGFI_SMALLICON
+                    }
+                    | SHGFI_USEFILEATTRIBUTES,
             );
             if ok == 0 || info.hIcon.is_invalid() {
                 return None;
@@ -236,7 +253,7 @@ mod windows_impl {
         // transparent. Without this second pass those icons come out invisible.
         if pixels.iter().skip(3).step_by(4).all(|&a| a == 0) {
             let m = read_bits(dc, mask, w, h);
-            for (i, px) in pixels.chunks_exact_mut(4).enumerate() {
+            for (i, px) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                 let transparent = m.get(i * 4).copied().unwrap_or(0) != 0;
                 px[3] = if transparent { 0 } else { 255 };
             }
@@ -247,7 +264,7 @@ mod windows_impl {
         let _ = DeleteObject(mask);
 
         // GDI hands these over as BGRA; a texture wants RGBA.
-        for px in pixels.chunks_exact_mut(4) {
+        for px in pixels.as_chunks_mut::<4>().0 {
             px.swap(0, 2);
         }
         Some(Icon {
@@ -313,8 +330,8 @@ mod tests {
     fn garbage_names_do_not_panic() {
         for name in ["", ".", "..", "ñ.txt", "a\\b\\c.png", "a/b/c.png", "🙂.zip"] {
             let _ = cache_key(name, false);
-            let _ = lookup(name, false);
-            let _ = lookup(name, true);
+            let _ = lookup(name, false, 16);
+            let _ = lookup(name, true, 32);
         }
     }
 
@@ -324,23 +341,31 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn the_shell_hands_back_usable_icons() {
-        let file = lookup("something.txt", false).expect("the shell should know .txt");
+        let file = lookup("something.txt", false, 16).expect("the shell should know .txt");
         assert!(file.width > 0 && file.height > 0);
         assert_eq!(file.rgba.len(), (file.width * file.height * 4) as usize);
         // Not a blank square: an icon nobody can see would pass every other
         // check here.
         assert!(
-            file.rgba.chunks_exact(4).any(|px| px[3] > 0),
+            file.rgba.as_chunks::<4>().0.iter().any(|px| px[3] > 0),
             "fully transparent"
         );
 
-        let dir = lookup("thing", true).expect("folder icon");
+        let large = lookup("something.txt", false, 32).expect("the large icon");
+        assert!(
+            large.width > file.width,
+            "{} vs {}",
+            large.width,
+            file.width
+        );
+
+        let dir = lookup("thing", true, 16).expect("folder icon");
         assert_ne!(file.rgba, dir.rgba, "a folder and a file look the same");
 
         // Nothing here may go to disk: the entries live inside an archive, so a
         // name that exists and one that does not have to give one answer.
-        let real = lookup("Cargo.toml", false).expect("icon");
-        let invented = lookup("no-such-file-anywhere.toml", false).expect("icon");
+        let real = lookup("Cargo.toml", false, 16).expect("icon");
+        let invented = lookup("no-such-file-anywhere.toml", false, 16).expect("icon");
         assert_eq!(real.rgba, invented.rgba);
     }
 }

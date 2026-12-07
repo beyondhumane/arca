@@ -24,6 +24,74 @@ impl NamedMenu for Response {
     }
 }
 
+/// A row of text that gives way to the controls at its right end.
+///
+/// The right side is laid out first and the left gets exactly the width that
+/// is left, so long text is cut with an ellipsis where the controls start
+/// instead of running under them, and short text is never cut early by a
+/// guessed width. Every text on the left truncates, and shows the whole of it
+/// on hover.
+pub(crate) fn sides<L, R>(
+    ui: &mut Ui,
+    left: impl FnOnce(&mut Ui) -> L,
+    right: impl FnOnce(&mut Ui) -> R,
+) -> (L, R) {
+    egui::containers::Sides::new()
+        .shrink_left()
+        .truncate()
+        .show(ui, left, right)
+}
+
+/// Lays out `add` in exactly the space left in `ui`, clipped to it.
+///
+/// A resizable panel takes the width of whatever it holds, and keeps it: a
+/// long line inside made it wider than the user had left it, for good. In
+/// here the panel's width is the limit and nothing inside can push it out.
+pub(crate) fn contained<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let rect = ui.available_rect_before_wrap();
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(*ui.layout()));
+    child.set_clip_rect(rect.intersect(ui.clip_rect()));
+    let result = add(&mut child);
+    ui.advance_cursor_after_rect(rect);
+    result
+}
+
+/// One line of `text` no wider than `width`, ending in an ellipsis when it
+/// had to be cut, for text painted straight into a rect: the painter clips
+/// at the rect's edge mid-letter and gives no sign anything is missing.
+pub(crate) fn one_line(
+    ui: &Ui,
+    text: &str,
+    font: egui::FontId,
+    color: Color32,
+    width: f32,
+) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_string(), font, color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(0.0));
+    ui.painter().layout_job(job)
+}
+
+/// The tallest a menu may be: the window, less a margin. The popup is moved
+/// to stay inside the window, but one taller than the window cannot be, and
+/// its ends were cut off.
+pub(crate) fn menu_room(ctx: &egui::Context) -> f32 {
+    (ctx.content_rect().height() - 24.0).max(96.0)
+}
+
+/// The contents of a menu, scrolling once they are taller than the window,
+/// the way a long native menu scrolls when the screen runs out.
+pub(crate) fn fitted<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let room = menu_room(ui.ctx());
+    // egui measures a new popup inside a default 400-point box and keeps
+    // that height, so a menu has to ask for the window itself.
+    ui.set_max_height(room);
+    egui::ScrollArea::vertical()
+        .id_salt("arca-menu-scroll")
+        .max_height(room)
+        .show(ui, add)
+        .inner
+}
+
 /// A square button holding one glyph, named for screen readers by its tip.
 pub(crate) fn icon_button(ui: &mut Ui, glyph: &str, tip: &str, enabled: bool) -> Response {
     icon_toggle(ui, glyph, tip, enabled, false)
@@ -108,10 +176,14 @@ pub(crate) fn menu_entry(
 ) -> Response {
     let p = palette_of(ui.ctx());
     let job = entry_job(ui, glyph, label, enabled);
-    ui.add_enabled(
+    let response = ui.add_enabled(
         enabled,
         egui::Button::new(job).shortcut_text(egui::RichText::new(keys).color(hex(p.muted))),
-    )
+    );
+    if response.gained_focus() {
+        response.scroll_to_me(None);
+    }
+    response
 }
 
 /// A menu entry that is one of a set, with a tick where the shortcut goes
@@ -521,12 +593,13 @@ pub(crate) fn nav_item(
         if selected { hex(p.focus) } else { hex(p.muted) },
     );
     if !rail {
-        let mut job = egui::text::LayoutJob::single_section(
-            label.to_string(),
-            egui::TextFormat::simple(theme::text_font(ui.style(), 0.0), visuals.text_color()),
+        let galley = one_line(
+            ui,
+            label,
+            theme::text_font(ui.style(), 0.0),
+            visuals.text_color(),
+            rect.width() - 36.0,
         );
-        job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 36.0);
-        let galley = ui.painter().layout_job(job);
         ui.painter().galley(
             egui::pos2(rect.left() + 30.0, rect.center().y - galley.size().y / 2.0),
             galley,

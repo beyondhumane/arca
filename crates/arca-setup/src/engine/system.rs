@@ -83,8 +83,10 @@ fn utf16_bytes(text: &str) -> Vec<u8> {
 
 fn text_of(bytes: &[u8]) -> String {
     let units: Vec<u16> = bytes
-        .chunks_exact(2)
-        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| u16::from_le_bytes(*pair))
         .collect();
     String::from_utf16_lossy(&units)
         .trim_end_matches('\0')
@@ -131,20 +133,29 @@ pub fn remove_from_path(dir: &Path) -> Res<()> {
     write_env_path(&key, &updated)
 }
 
-pub fn register_classic_menu(dir: &Path) -> Res<()> {
+pub fn register_classic_menu(dir: &Path, kinds: &[&str]) -> Res<()> {
     let server = format!(r"Software\Classes\CLSID\{CLASSIC_CLSID}\InprocServer32");
     set(&server, "", &dir.join(SHELL_DLL).display().to_string())?;
     set(&server, "ThreadingModel", "Apartment")?;
     for kind in ["*", "Directory"] {
-        set(
-            &format!(r"Software\Classes\{kind}\shellex\ContextMenuHandlers\Arca"),
-            "",
-            CLASSIC_CLSID,
-        )?;
+        let key = format!(r"Software\Classes\{kind}\shellex\ContextMenuHandlers\Arca");
+        if kinds.contains(&kind) {
+            set(&key, "", CLASSIC_CLSID)?;
+        } else {
+            delete_tree(&key)?;
+        }
     }
     Ok(())
 }
 
+pub fn windows_build() -> u32 {
+    RegKey::predef(HKEY_LOCAL_MACHINE)
+        .open_subkey(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion")
+        .and_then(|key| key.get_value::<String, _>("CurrentBuildNumber"))
+        .ok()
+        .and_then(|build| build.trim().parse().ok())
+        .unwrap_or(0)
+}
 pub fn unregister_classic_menu() -> Res<()> {
     for kind in ["*", "Directory"] {
         delete_tree(&format!(

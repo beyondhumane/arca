@@ -235,6 +235,10 @@ jobs:
       - name: Windows installer
         if: runner.os == 'Windows'
         shell: bash
+        env:
+          WINDOWS_PFX_BASE64: ${{ secrets.WINDOWS_PFX_BASE64 }}
+          WINDOWS_PFX_PASSWORD: ${{ secrets.WINDOWS_PFX_PASSWORD }}
+          WINDOWS_CERT_SUBJECT: ${{ secrets.WINDOWS_CERT_SUBJECT }}
         run: |
           set -eu
           # arca-shell is excluded from the workspace, so --manifest-path
@@ -245,6 +249,29 @@ jobs:
           DLL="windows/arca-shell/target/${{ matrix.target }}/release/arca_shell.dll"
           test -f "$DLL" || { echo "the shell extension is not at $DLL"; exit 1; }
           mkdir -p windows/assets
+          # The Windows 11 menu needs a package identity. Registered from the
+          # loose manifest it only works with Developer Mode on; a sparse
+          # package signed with a trusted certificate works for everyone. Only
+          # built when the signing secrets exist, and the installer falls back
+          # to the loose manifest when the .msix is not there.
+          if [ -n "${WINDOWS_PFX_BASE64:-}" ] && [ -n "${WINDOWS_CERT_SUBJECT:-}" ]; then
+            SDK=$(ls -d "/c/Program Files (x86)/Windows Kits/10/bin/"10.*/x64 | sort -V | tail -1)
+            PKG=$(mktemp -d)
+            mkdir -p "$PKG/Assets"
+            cp windows/assets/*.png "$PKG/Assets/"
+            sed -e "s|Publisher=\"CN=CHANGEME\"|Publisher=\"$WINDOWS_CERT_SUBJECT\"|" \
+                -e "s|Version=\"0.0.0.0\"|Version=\"$VERSION.0\"|" \
+                windows/AppxManifest.xml > "$PKG/AppxManifest.xml"
+            OUT="windows/arca-shell/target/${{ matrix.target }}/release/arca-shell.msix"
+            "$SDK/makeappx.exe" pack //o //nv //d "$(cygpath -w "$PKG")" //p "$(cygpath -w "$OUT")"
+            echo "$WINDOWS_PFX_BASE64" | base64 -d > "$PKG/cert.pfx"
+            "$SDK/signtool.exe" sign //fd SHA256 //f "$(cygpath -w "$PKG/cert.pfx")" \
+              //p "$WINDOWS_PFX_PASSWORD" //tr http://timestamp.digicert.com //td SHA256 \
+              "$(cygpath -w "$OUT")"
+            rm -rf "$PKG"
+          else
+            echo "No signing certificate: the Windows 11 menu needs Developer Mode"
+          fi
           # Inno Setup ships with the windows runner image, but not being able
           # to build the installer is not something to discover in a release.
           ISCC="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"

@@ -75,8 +75,18 @@ impl Shell {
             Some(entry) => super::browser::kind_glyph(crate::tree::kind_of(&entry.name, false)),
             None => egui_phosphor::regular::EYE,
         };
+        let system = entry
+            .as_ref()
+            .and_then(|entry| super::icons::system_icon(ui.ctx(), &entry.name, false, 24.0));
         ui.horizontal(|ui| {
-            ui.label(theme::icon_text(glyph).size(24.0).color(hex(p.focus)));
+            match &system {
+                Some(texture) => {
+                    ui.add(egui::Image::new(texture).fit_to_exact_size(egui::Vec2::splat(24.0)));
+                }
+                None => {
+                    ui.label(theme::icon_text(glyph).size(24.0).color(hex(p.focus)));
+                }
+            }
             ui.add_space(2.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 close = icon_button(ui, egui_phosphor::regular::X, s.close_preview, true).clicked();
@@ -177,7 +187,7 @@ impl Shell {
                 if matches!(self.controller.state.preview.status, PreviewStatus::Loading) {
                     ui.spinner();
                 }
-                ui.label(RichText::new(message).color(hex(p.muted)));
+                ui.add(egui::Label::new(RichText::new(message).color(hex(p.muted))).wrap());
             });
         }
         if matches!(

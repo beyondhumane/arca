@@ -88,9 +88,17 @@ fn compressed_tars_list_preview_test_and_extract() {
         assert!(leftovers(&room.0).is_empty());
         let (entries, _) = list_entries(&archive, None, GO).unwrap();
         let names: Vec<_> = entries.iter().map(|e| e.name.as_str()).collect();
-        assert_eq!(names, ["source/a.txt", "source/inner/b.bin"]);
+        assert_eq!(
+            names,
+            [
+                "source/",
+                "source/a.txt",
+                "source/inner/",
+                "source/inner/b.bin"
+            ]
+        );
         let mut preview = Vec::new();
-        read_entry(&archive, 0, &mut preview, None, GO).unwrap();
+        read_entry(&archive, 1, &mut preview, None, GO).unwrap();
         assert_eq!(preview, b"first contents");
         assert_eq!(test_archive(&archive, None, None, GO).unwrap(), (2, vec![]));
         let only: HashSet<String> = ["source/inner/b.bin".to_string()].into();
@@ -99,10 +107,18 @@ fn compressed_tars_list_preview_test_and_extract() {
         let written = extract(&archive, &dest, &[], GO, &replace, None).unwrap();
         assert_eq!(written, 300_000 + 14);
         let picked = room.path(&format!("picked-{name}"));
-        extract(&archive, &picked, &[false, true], GO, &replace, None).unwrap();
+        extract(
+            &archive,
+            &picked,
+            &[false, false, false, true],
+            GO,
+            &replace,
+            None,
+        )
+        .unwrap();
         assert!(!picked.join("source/a.txt").exists());
         assert!(picked.join("source/inner/b.bin").exists());
-        let opened = extract_one(&archive, &entries[1], None, GO).unwrap();
+        let opened = extract_one(&archive, &entries[3], None, GO).unwrap();
         assert_eq!(fs::read(&opened).unwrap(), vec![7u8; 300_000]);
         let _ = fs::remove_dir_all(opened.parent().unwrap().parent().unwrap());
     }
@@ -244,4 +260,50 @@ fn a_stop_during_creation_or_extraction_publishes_nothing() {
         ));
     }
     assert!(leftovers(&room.0).is_empty());
+}
+
+#[test]
+fn empty_folders_survive_creation_in_every_format_that_has_folders() {
+    let room = Room::new();
+    let source = sample(&room);
+    fs::create_dir_all(source.join("empty")).unwrap();
+    fs::create_dir_all(source.join("inner/deeper/deepest")).unwrap();
+    let mut formats = vec![
+        Format::Tar,
+        Format::TarGz,
+        Format::TarXz,
+        Format::TarBz2,
+        Format::Zip,
+        Format::SevenZ,
+    ];
+    if cfg!(feature = "codecs-native") {
+        formats.push(Format::TarZst);
+    }
+    if cfg!(feature = "rar") {
+        formats.push(Format::Rar);
+    }
+    for format in formats {
+        let archive = room.path(&format!("folders.{}", format.extension()));
+        make(&archive, std::slice::from_ref(&source), format).unwrap();
+        let (entries, _) = list_entries(&archive, None, GO).unwrap();
+        for folder in ["source/empty", "source/inner/deeper/deepest"] {
+            assert!(
+                entries
+                    .iter()
+                    .any(|e| e.is_dir && e.name.trim_end_matches('/') == folder),
+                "{format:?}: {folder}"
+            );
+        }
+        let dest = room.path(&format!("out-{}", format.extension()));
+        extract(&archive, &dest, &[], GO, &replace, None).unwrap();
+        assert!(dest.join("source/empty").is_dir(), "{format:?}");
+        assert!(
+            dest.join("source/inner/deeper/deepest").is_dir(),
+            "{format:?}"
+        );
+        assert_eq!(
+            fs::read(dest.join("source/a.txt")).unwrap(),
+            b"first contents"
+        );
+    }
 }

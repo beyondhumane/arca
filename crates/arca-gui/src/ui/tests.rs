@@ -402,7 +402,9 @@ fn history_shortcuts_yield_to_text_editing() {
 fn the_explorer_shortcuts_mean_what_they_mean_there() {
     let cases = [
         (true, true, false, "n", Shortcut::NewFolder),
-        (true, false, false, "w", Shortcut::CloseWindow),
+        (true, false, false, "w", Shortcut::CloseTab),
+        (true, false, false, "t", Shortcut::NewTab),
+        (false, false, true, "t", Shortcut::Test),
         (true, false, false, "d", Shortcut::Duplicate),
         (false, false, true, "enter", Shortcut::Properties),
         (false, false, true, "up", Shortcut::Up),
@@ -427,6 +429,11 @@ fn the_explorer_shortcuts_mean_what_they_mean_there() {
     for (alt, key) in [(true, "enter"), (true, "up"), (false, "f4")] {
         assert_eq!(shortcut_for(false, false, alt, key, true), None, "{key}");
     }
+    // Alt+D reaches the path bar from a filter box, as it does in the Explorer.
+    assert_eq!(
+        shortcut_for(false, false, true, "d", true),
+        Some(Shortcut::EditPath)
+    );
 }
 
 #[test]
@@ -640,6 +647,13 @@ fn f2_starts_renaming_a_file_on_disk_too() {
         .unwrap();
     shell.controller.state.active_pane_mut().cursor = Some(index);
     shell.shortcut(Shortcut::Rename);
+    assert!(
+        shell.controller.state.renaming.is_none(),
+        "the cursor alone is not a selection"
+    );
+    let row = shell.controller.visible_rows()[index].clone();
+    shell.controller.set_checked(&row, true);
+    shell.shortcut(Shortcut::Rename);
     let renaming = shell.controller.state.renaming.clone();
     assert_eq!(
         renaming.map(|(_, label)| label).as_deref(),
@@ -731,4 +745,760 @@ fn a_ctrl_band_starts_from_the_rows_already_picked() {
         assert_eq!(*picked, row.path == "dir/a.txt", "{}", row.path);
     }
     assert!(shell.marquee_base(None, false).iter().all(|picked| !picked));
+}
+
+fn frame_of(width: f32, height: f32) -> egui::RawInput {
+    egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(width, height),
+        )),
+        ..Default::default()
+    }
+}
+
+const LONG_NAME: &str =
+    "game-Halo__Combat_Evolved_(build_201)_[Linux,_i386,_Xbox_US_Rev_2_Assets].tar.xz";
+
+#[test]
+fn long_text_stops_where_the_buttons_beside_it_start() {
+    let ctx = egui::Context::default();
+    let mut seen = None;
+    for _ in 0..3 {
+        ctx.run_ui(frame_of(380.0, 200.0), |ui| {
+            let (text, buttons) = super::widgets::sides(
+                ui,
+                |ui| ui.label(format!("Extracting · {LONG_NAME}")),
+                |ui| (ui.button("Stop"), ui.button("Pause")),
+            );
+            seen = Some((text.rect, buttons.0.rect, buttons.1.rect, ui.max_rect()));
+        })
+        .textures_delta
+        .clear();
+    }
+    let (text, stop, pause, area) = seen.unwrap();
+    assert!(text.width() > 40.0, "{text:?}");
+    assert!(text.right() <= pause.left(), "{text:?} runs into {pause:?}");
+    assert!(pause.right() <= stop.left());
+    assert!(stop.right() <= area.right() + 0.5);
+}
+
+#[test]
+fn short_text_beside_buttons_is_never_cut() {
+    let ctx = egui::Context::default();
+    let mut seen = None;
+    for _ in 0..3 {
+        ctx.run_ui(frame_of(380.0, 200.0), |ui| {
+            let natural = ui
+                .painter()
+                .layout_no_wrap(
+                    "notes.zip".into(),
+                    egui::TextStyle::Body.resolve(ui.style()),
+                    egui::Color32::WHITE,
+                )
+                .size()
+                .x;
+            let (text, _) =
+                super::widgets::sides(ui, |ui| ui.label("notes.zip"), |ui| ui.button("Stop"));
+            seen = Some((text.rect.width(), natural));
+        })
+        .textures_delta
+        .clear();
+    }
+    let (shown, natural) = seen.unwrap();
+    assert!((shown - natural).abs() < 0.5, "{shown} against {natural}");
+}
+
+#[test]
+fn a_long_line_in_a_resizable_panel_does_not_widen_it() {
+    let ctx = egui::Context::default();
+    let mut width = 0.0;
+    for _ in 0..5 {
+        ctx.run_ui(frame_of(1200.0, 700.0), |ui| {
+            let shown = egui::Panel::right("panel")
+                .default_size(300.0)
+                .size_range(280.0..=800.0)
+                .resizable(true)
+                .show(ui, |ui| {
+                    super::widgets::contained(ui, |ui| {
+                        ui.horizontal(|ui| ui.label(LONG_NAME.repeat(4)));
+                    })
+                });
+            width = shown.response.rect.width();
+        })
+        .textures_delta
+        .clear();
+    }
+    assert!((width - 300.0).abs() < 1.0, "the panel grew to {width}");
+}
+
+#[test]
+fn f2_renames_the_selection_and_not_just_the_cursor() {
+    let row = |path: &str| {
+        let mut row = crate::up_row("x/");
+        row.up = false;
+        row.path = path.to_string();
+        row.label = path.to_string();
+        row
+    };
+    let rows = vec![crate::up_row("x/"), row("a"), row("b"), row("c")];
+    let none = |_: &crate::Row| false;
+    assert!(rename_target(&rows, Some(2), none).is_none());
+
+    let only_c = |r: &crate::Row| r.path == "c";
+    assert_eq!(rename_target(&rows, Some(1), only_c).unwrap().path, "c");
+    assert_eq!(rename_target(&rows, None, only_c).unwrap().path, "c");
+
+    let b_and_c = |r: &crate::Row| r.path == "b" || r.path == "c";
+    assert_eq!(rename_target(&rows, Some(2), b_and_c).unwrap().path, "b");
+    assert!(rename_target(&rows, Some(1), b_and_c).is_none());
+
+    let everything = |_: &crate::Row| true;
+    assert!(rename_target(&rows, Some(0), everything).is_none());
+}
+
+#[test]
+fn tabs_are_moved_through_the_way_a_browser_and_the_explorer_do() {
+    let cases = [
+        (true, false, "tab", Shortcut::CycleTab(true)),
+        (true, true, "tab", Shortcut::CycleTab(false)),
+        (true, false, "pagedown", Shortcut::CycleTab(true)),
+        (true, false, "pageup", Shortcut::CycleTab(false)),
+        (true, false, "1", Shortcut::GoToTab(0)),
+        (true, false, "8", Shortcut::GoToTab(7)),
+        (true, false, "9", Shortcut::GoToTab(usize::MAX)),
+    ];
+    for (ctrl, shift, key, action) in cases {
+        assert_eq!(
+            shortcut_for(ctrl, shift, false, key, false),
+            Some(action),
+            "{key}"
+        );
+        assert_eq!(
+            shortcut_for(ctrl, shift, false, key, true),
+            Some(action),
+            "{key} while typing"
+        );
+    }
+    assert_eq!(shortcut_for(false, false, false, "1", false), None);
+    assert_eq!(shortcut_for(true, false, false, "0", false), None);
+}
+
+#[test]
+fn tabs_share_the_strip_and_scroll_once_they_would_get_too_narrow() {
+    use super::tabs::{tab_slot, tab_width};
+    assert_eq!(tab_width(1000.0, 2), 220.0);
+    assert_eq!(tab_width(600.0, 4), 150.0);
+    assert_eq!(tab_width(600.0, 20), 110.0);
+    assert_eq!(tab_slot(5.0, 0.0, 100.0, 3), 0);
+    assert_eq!(tab_slot(150.0, 0.0, 100.0, 3), 1);
+    assert_eq!(tab_slot(900.0, 0.0, 100.0, 3), 2);
+    assert_eq!(tab_slot(-40.0, 0.0, 100.0, 3), 0);
+}
+
+#[test]
+fn a_carried_tab_opens_a_gap_where_it_will_land_and_the_rest_close_up() {
+    use super::tabs::tab_order;
+    assert_eq!(tab_order(4, 0, 0), vec![0, 1, 2, 3]);
+    assert_eq!(tab_order(4, 0, 2), vec![1, 2, 0, 3]);
+    assert_eq!(tab_order(4, 3, 0), vec![3, 0, 1, 2]);
+    assert_eq!(tab_order(4, 1, 9), vec![0, 2, 3, 1]);
+    assert_eq!(tab_order(1, 0, 0), vec![0]);
+    assert_eq!(tab_order(2, 5, 0), vec![0, 1]);
+}
+
+#[test]
+fn a_name_painted_into_a_cell_ends_in_an_ellipsis_and_never_past_it() {
+    let ctx = egui::Context::default();
+    let mut seen = None;
+    ctx.run_ui(frame_of(800.0, 200.0), |ui| {
+        let font = egui::TextStyle::Body.resolve(ui.style());
+        let cut =
+            super::widgets::one_line(ui, LONG_NAME, font.clone(), egui::Color32::WHITE, 160.0);
+        let whole = super::widgets::one_line(ui, "notes.zip", font, egui::Color32::WHITE, 160.0);
+        seen = Some((
+            cut.elided,
+            cut.size().x,
+            cut.rows
+                .iter()
+                .flat_map(|row| row.glyphs.iter())
+                .map(|glyph| glyph.chr)
+                .collect::<String>(),
+            whole.elided,
+            whole.text().to_string(),
+        ));
+    })
+    .textures_delta
+    .clear();
+    let (elided, width, text, short_elided, short) = seen.unwrap();
+    assert!(elided && width <= 160.0, "{width}");
+    assert!(text.ends_with('…'), "{text}");
+    assert!(!short_elided);
+    assert_eq!(short, "notes.zip");
+}
+
+#[test]
+fn a_menu_taller_than_the_window_scrolls_inside_it() {
+    let ctx = egui::Context::default();
+    let mut shown = None;
+    for _ in 0..3 {
+        ctx.run_ui(frame_of(500.0, 300.0), |ui| {
+            let area = egui::Area::new(egui::Id::new("menu"))
+                .fixed_pos(egui::pos2(10.0, 10.0))
+                .constrain(true)
+                .show(ui.ctx(), |ui| {
+                    super::widgets::fitted(ui, |ui| {
+                        for n in 0..60 {
+                            let _ = ui.button(format!("entry {n}"));
+                        }
+                    })
+                });
+            shown = Some(area.response.rect);
+        })
+        .textures_delta
+        .clear();
+    }
+    let rect = shown.unwrap();
+    assert!(rect.height() > 96.0, "{rect:?}");
+    assert!(
+        rect.bottom() <= 300.0 && rect.top() >= 0.0,
+        "{rect:?} leaves the window"
+    );
+}
+
+#[test]
+fn a_menu_that_fits_the_window_is_shown_whole_and_moved_inside_it() {
+    let ctx = egui::Context::default();
+    let mut shown = None;
+    let mut entries = 0.0;
+    for _ in 0..4 {
+        ctx.run_ui(frame_of(1000.0, 900.0), |ui| {
+            let area = egui::Area::new(egui::Id::new("menu"))
+                .fixed_pos(egui::pos2(10.0, 850.0))
+                .constrain(true)
+                .show(ui.ctx(), |ui| {
+                    super::widgets::fitted(ui, |ui| {
+                        let top = ui.cursor().top();
+                        for n in 0..30 {
+                            let _ = ui.button(format!("entry {n}"));
+                        }
+                        entries = ui.cursor().top() - top;
+                    })
+                });
+            shown = Some(area.response.rect);
+        })
+        .textures_delta
+        .clear();
+    }
+    let rect = shown.unwrap();
+    assert!(entries > 450.0, "{entries}");
+    // Less the gap the layout leaves after the last entry.
+    assert!(rect.height() + 4.0 >= entries, "{rect:?} cuts {entries}");
+    assert!(rect.bottom() <= 900.0 && rect.top() >= 0.0, "{rect:?}");
+}
+
+fn chord(spec: &str) -> super::keymap::Chord {
+    super::keymap::Chord::parse(spec).unwrap()
+}
+
+fn command_index(shortcut: Shortcut) -> usize {
+    super::keymap::COMMANDS
+        .iter()
+        .position(|command| command.shortcut == shortcut)
+        .unwrap()
+}
+
+#[test]
+fn the_keys_arca_comes_with_are_each_given_once_and_can_all_be_given() {
+    let map = super::keymap::Keymap::default();
+    let mut seen = std::collections::HashSet::new();
+    for (index, command) in super::keymap::COMMANDS.iter().enumerate() {
+        assert_eq!(
+            map.chords(index).len(),
+            command.defaults.len(),
+            "{}",
+            command.id
+        );
+        for held in map.chords(index) {
+            assert!(seen.insert(*held), "{} twice", held.spec());
+            assert_eq!(super::keymap::refusal(*held), None, "{}", held.spec());
+            assert_eq!(super::keymap::Chord::parse(&held.spec()), Some(*held));
+        }
+    }
+    let ids: std::collections::HashSet<_> = super::keymap::COMMANDS
+        .iter()
+        .map(|command| command.id)
+        .collect();
+    assert_eq!(ids.len(), super::keymap::COMMANDS.len());
+}
+
+#[test]
+fn a_command_given_new_keys_answers_to_them_and_not_the_old_ones() {
+    let mut map = super::keymap::Keymap::default();
+    let open = command_index(Shortcut::Open);
+    assert_eq!(map.bind(open, chord("ctrl-shift-o")), None);
+    assert_eq!(
+        map.command_for(chord("ctrl-shift-o"), false),
+        Some(Shortcut::Open)
+    );
+    assert_eq!(map.command_for(chord("ctrl-o"), false), None);
+    assert!(!map.is_default(open));
+    map.reset(open);
+    assert!(map.is_default(open));
+    assert_eq!(
+        map.command_for(chord("ctrl-o"), false),
+        Some(Shortcut::Open)
+    );
+}
+
+#[test]
+fn keys_taken_from_another_command_leave_it_and_say_which_it_was() {
+    let mut map = super::keymap::Keymap::default();
+    let open = command_index(Shortcut::Open);
+    let compress = command_index(Shortcut::Compress);
+    assert_eq!(map.bind(open, chord("ctrl-n")), Some(compress));
+    assert!(map.chords(compress).is_empty());
+    assert_eq!(
+        map.command_for(chord("ctrl-n"), false),
+        Some(Shortcut::Open)
+    );
+    // Putting a command's own keys back takes them from whoever had them.
+    map.reset(compress);
+    assert_eq!(
+        map.command_for(chord("ctrl-n"), false),
+        Some(Shortcut::Compress)
+    );
+    assert!(map.chords(open).is_empty());
+}
+
+#[test]
+fn keys_kept_for_typing_moving_and_the_system_cannot_be_given() {
+    use super::keymap::{refusal, Refusal};
+    for spec in ["ctrl-alt-o", "ctrl-alt-e", "ctrl-shift-alt-q"] {
+        assert_eq!(refusal(chord(spec)), Some(Refusal::AltGr), "{spec}");
+    }
+    for spec in [
+        "a",
+        "shift-a",
+        "enter",
+        "space",
+        "escape",
+        "delete",
+        "shift-delete",
+        "up",
+        "tab",
+        "ctrl-c",
+        "ctrl-x",
+        "ctrl-v",
+        "ctrl-a",
+        "ctrl-1",
+        "ctrl-9",
+        "ctrl-plus",
+        "ctrl-minus",
+        "ctrl-0",
+        "alt-f4",
+        "alt-space",
+        "alt-tab",
+    ] {
+        assert_eq!(refusal(chord(spec)), Some(Refusal::Reserved), "{spec}");
+    }
+    for spec in [
+        "f6",
+        "shift-f6",
+        "ctrl-shift-o",
+        "alt-q",
+        "ctrl-j",
+        "ctrl-shift-c",
+    ] {
+        assert_eq!(refusal(chord(spec)), None, "{spec}");
+    }
+}
+
+#[test]
+fn a_key_without_ctrl_or_alt_given_to_a_command_stays_quiet_in_a_text_box() {
+    let mut map = super::keymap::Keymap::default();
+    let refresh = command_index(Shortcut::Refresh);
+    map.bind(refresh, chord("f6"));
+    assert_eq!(map.command_for(chord("f6"), false), Some(Shortcut::Refresh));
+    assert_eq!(map.command_for(chord("f6"), true), None);
+    map.bind(refresh, chord("alt-q"));
+    assert_eq!(
+        map.command_for(chord("alt-q"), true),
+        Some(Shortcut::Refresh)
+    );
+    map.bind(refresh, chord("ctrl-shift-z"));
+    assert_eq!(map.command_for(chord("ctrl-shift-z"), true), None);
+}
+
+#[test]
+fn changed_keys_survive_gui_conf_and_only_the_changes_are_written() {
+    let mut map = super::keymap::Keymap::default();
+    map.bind(command_index(Shortcut::Open), chord("f6"));
+    map.clear(command_index(Shortcut::Test));
+    map.bind(command_index(Shortcut::ToggleFolders), chord("ctrl-b"));
+    let settings = crate::settings::Settings {
+        keys: map.overrides(),
+        ..Default::default()
+    };
+    let text = settings.text();
+    assert!(text.contains("key.open = f6\n"), "{text}");
+    assert!(text.contains("key.test = none\n"), "{text}");
+    assert!(text.contains("key.folders = ctrl-b\n"), "{text}");
+    assert!(!text.contains("key.compress"), "{text}");
+    let back = crate::settings::Settings::parse(&text);
+    assert_eq!(super::keymap::Keymap::from_overrides(&back.keys), map);
+    assert!(super::keymap::Keymap::default().overrides().is_empty());
+}
+
+#[test]
+fn a_gui_conf_written_by_hand_cannot_break_the_keys() {
+    let back = crate::settings::Settings::parse(
+        "key.no_such_command = ctrl-q\nkey.open = ctrl-alt-o\nkey.compress = ctrl-nonsense\nkey.view = f6, alt-q\nkey.refresh = ctrl-o\n",
+    );
+    let map = super::keymap::Keymap::from_overrides(&back.keys);
+    assert_eq!(
+        map.command_for(chord("ctrl-n"), false),
+        Some(Shortcut::Compress)
+    );
+    assert_eq!(map.command_for(chord("f6"), false), Some(Shortcut::View));
+    assert_eq!(map.command_for(chord("alt-q"), false), Some(Shortcut::View));
+    assert_eq!(map.command_for(chord("f3"), false), None);
+    // A key given in gui.conf wins over the command that had it out of the box.
+    assert_eq!(
+        map.command_for(chord("ctrl-o"), false),
+        Some(Shortcut::Refresh)
+    );
+    assert!(map.chords(command_index(Shortcut::Open)).is_empty());
+}
+
+#[test]
+fn menus_and_the_table_of_keys_show_the_keys_a_command_has_now() {
+    let s = crate::i18n::strings(super::Lang::En);
+    let mut map = super::keymap::Keymap::default();
+    assert_eq!(map.label_for("ctrl-o", s), "Ctrl+O");
+    assert_eq!(map.label_for("ctrl-v", s), "Ctrl+V");
+    map.bind(command_index(Shortcut::Open), chord("f6"));
+    assert_eq!(map.label_for("ctrl-o", s), "F6");
+    let [commands, fixed] = super::dialogs::shortcut_rows(&map, s);
+    assert!(commands.contains(&(vec!["F6".to_string()], s.open)));
+    assert!(fixed
+        .iter()
+        .any(|(keys, what)| keys == &["Ctrl+C"] && *what == s.copy_word));
+    map.clear(command_index(Shortcut::Open));
+    assert_eq!(map.label_for("ctrl-o", s), "");
+    let [commands, _] = super::dialogs::shortcut_rows(&map, s);
+    assert!(commands.iter().all(|(_, what)| *what != s.open));
+    assert_eq!(
+        super::keymap::Keymap::default().label_for("ctrl-comma", s),
+        "Ctrl+,"
+    );
+}
+
+#[test]
+fn a_tab_flung_in_one_move_lands_where_it_was_carried() {
+    let ctx = egui::Context::default();
+    let mut shell = Shell::new(&ctx, crate::Startup::Browse(None));
+    shell.controller = crate::controller::AppController::new(crate::settings::Settings::default());
+    assert!(shell.controller.new_tab(None));
+    assert!(shell.controller.new_tab(None));
+    let before: Vec<u64> = shell.controller.tab_labels().iter().map(|t| t.id).collect();
+    assert_eq!(before.len(), 3);
+    let width = super::tabs::tab_width(800.0 - 36.0, 3);
+    let pressed = egui::pos2(2.0 * (width + 2.0) + width / 2.0, 10.0);
+    let carried = egui::pos2(width / 2.0 + 2.0, 10.0);
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let frames = [
+        vec![],
+        vec![egui::Event::PointerMoved(pressed), button(pressed, true)],
+        vec![egui::Event::PointerMoved(carried)],
+        vec![button(carried, false)],
+        vec![],
+    ];
+    for events in frames {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(800.0, 400.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        ctx.run_ui(input, |ui| {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(ui, |ui| shell.tab_strip(ui));
+        })
+        .textures_delta
+        .clear();
+    }
+    let after: Vec<u64> = shell.controller.tab_labels().iter().map(|t| t.id).collect();
+    assert_eq!(after, vec![before[2], before[0], before[1]]);
+}
+
+#[test]
+fn closing_a_tab_in_the_middle_of_a_drag_leaves_the_others_in_order() {
+    for closed in [2usize, 1] {
+        let ctx = egui::Context::default();
+        let mut shell = Shell::new(&ctx, crate::Startup::Browse(None));
+        shell.controller =
+            crate::controller::AppController::new(crate::settings::Settings::default());
+        assert!(shell.controller.new_tab(None));
+        assert!(shell.controller.new_tab(None));
+        let before: Vec<u64> = shell.controller.tab_labels().iter().map(|t| t.id).collect();
+        let width = super::tabs::tab_width(800.0 - 36.0, 3);
+        let pressed = egui::pos2(2.0 * (width + 2.0) + width / 2.0, 10.0);
+        let carried = egui::pos2(width / 2.0 + 2.0, 10.0);
+        let further = egui::pos2(width / 2.0 + 1.0, 10.0);
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let frames = [
+            vec![],
+            vec![egui::Event::PointerMoved(pressed), button(pressed, true)],
+            vec![egui::Event::PointerMoved(carried)],
+            vec![egui::Event::PointerMoved(further)],
+            vec![button(further, false)],
+            vec![],
+        ];
+        for (step, events) in frames.into_iter().enumerate() {
+            if step == 3 {
+                shell.close_tab(closed);
+            }
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(800.0, 400.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::NONE)
+                    .show(ui, |ui| shell.tab_strip(ui));
+            })
+            .textures_delta
+            .clear();
+        }
+        let after: Vec<u64> = shell.controller.tab_labels().iter().map(|t| t.id).collect();
+        let expected = if closed == 2 {
+            vec![before[0], before[1]]
+        } else {
+            vec![before[2], before[0]]
+        };
+        assert_eq!(after, expected, "closed tab {closed}");
+        assert!(shell.controller.active_tab() < after.len());
+    }
+}
+
+#[test]
+fn a_row_coming_back_into_view_shows_its_state_without_a_fade() {
+    use super::browser::fade_time;
+    assert_eq!(fade_time(Some(9), 10, 0.1), 0.1);
+    assert_eq!(fade_time(Some(10), 10, 0.1), 0.1);
+    assert_eq!(fade_time(Some(4), 10, 0.1), 0.0);
+    assert_eq!(fade_time(None, 10, 0.1), 0.0);
+}
+
+#[test]
+fn the_edge_strips_scroll_faster_the_deeper_the_pointer_goes() {
+    use super::browser::edge_speed;
+    assert_eq!(edge_speed(150.0, 0.0, 300.0), 0.0);
+    assert!(edge_speed(10.0, 0.0, 300.0) < 0.0);
+    assert!(edge_speed(290.0, 0.0, 300.0) > 0.0);
+    assert!(edge_speed(299.0, 0.0, 300.0) > edge_speed(290.0, 0.0, 300.0));
+    assert!(edge_speed(5000.0, 0.0, 300.0) <= 2400.0);
+    assert_eq!(edge_speed(20.0, 0.0, 30.0), 0.0);
+}
+
+fn long_archive_shell(ctx: &egui::Context) -> Shell {
+    let mut shell = Shell::new(ctx, crate::Startup::Browse(None));
+    let mut c = crate::controller::AppController::new(crate::settings::Settings::default());
+    c.state.archive = Some(std::path::PathBuf::from("long.zip"));
+    c.state.entries = (0..80)
+        .map(|n| {
+            let name = format!("file{n:02}.txt");
+            arca_core::Entry {
+                raw_name: name.as_bytes().to_vec(),
+                name,
+                size: 1,
+                compressed_size: 1,
+                method: arca_core::Method::Store,
+                crc32: None,
+                is_dir: false,
+                mtime: None,
+                created: None,
+                accessed: None,
+                attributes: 0,
+                offset: 0,
+                utf8: true,
+                encrypted: false,
+                zipcrypto: false,
+                aes_strength: None,
+            }
+        })
+        .collect();
+    c.state.active_pane_mut().checked = vec![false; 80];
+    shell.controller = c;
+    shell
+}
+
+fn picked(shell: &Shell) -> usize {
+    shell
+        .controller
+        .visible_rows()
+        .iter()
+        .filter(|row| shell.controller.is_checked(row))
+        .count()
+}
+
+fn sweep(shell: &mut Shell, ctx: &egui::Context, held: egui::Pos2, extra: &[egui::Event]) {
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let start = egui::pos2(6.0, 200.0);
+    let mut frames = vec![
+        vec![],
+        vec![egui::Event::PointerMoved(start), button(start, true)],
+        vec![egui::Event::PointerMoved(egui::pos2(60.0, 204.0))],
+        vec![egui::Event::PointerMoved(held)],
+    ];
+    for _ in 0..40 {
+        frames.push(extra.to_vec());
+    }
+    frames.push(vec![button(held, false)]);
+    for (step, events) in frames.into_iter().enumerate() {
+        let mut input = frame_of(800.0, 300.0);
+        input.events = events;
+        input.time = Some(step as f64 / 60.0);
+        ctx.run_ui(input, |ui| {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(ui, |ui| shell.browser(ui));
+        })
+        .textures_delta
+        .clear();
+    }
+}
+
+#[test]
+fn the_wheel_scrolls_the_list_under_a_band_and_the_band_follows() {
+    let ctx = egui::Context::default();
+    let mut shell = long_archive_shell(&ctx);
+    let wheel = egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, -40.0),
+        phase: egui::TouchPhase::Move,
+        modifiers: egui::Modifiers::NONE,
+    };
+    sweep(&mut shell, &ctx, egui::pos2(120.0, 210.0), &[wheel]);
+    assert!(
+        picked(&shell) > 20,
+        "the band only picked {} rows",
+        picked(&shell)
+    );
+    assert!(shell.marquee.is_none());
+}
+
+#[test]
+fn a_band_held_at_the_bottom_edge_scrolls_on_by_itself() {
+    let ctx = egui::Context::default();
+    let mut shell = long_archive_shell(&ctx);
+    sweep(&mut shell, &ctx, egui::pos2(120.0, 296.0), &[]);
+    assert!(
+        picked(&shell) > 15,
+        "the band only picked {} rows",
+        picked(&shell)
+    );
+}
+
+#[test]
+fn a_band_left_in_the_middle_does_not_scroll() {
+    let ctx = egui::Context::default();
+    let mut shell = long_archive_shell(&ctx);
+    sweep(&mut shell, &ctx, egui::pos2(120.0, 210.0), &[]);
+    assert!(picked(&shell) <= 2, "picked {}", picked(&shell));
+}
+
+#[test]
+fn system_icons_arrive_without_blocking_and_stay_off_when_unwanted() {
+    let ctx = egui::Context::default();
+    super::icons::publish(&ctx, false);
+    assert!(super::icons::system_icon(&ctx, "a.txt", false, 16.0).is_none());
+    super::icons::publish(&ctx, true);
+    assert!(
+        super::icons::system_icon(&ctx, "a.txt", false, 16.0).is_none(),
+        "the first ask only queues the lookup"
+    );
+    if !cfg!(windows) {
+        return;
+    }
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let texture = loop {
+        super::icons::publish(&ctx, true);
+        if let Some(found) = super::icons::system_icon(&ctx, "a.txt", false, 16.0) {
+            break found;
+        }
+        assert!(std::time::Instant::now() < end, "the icon never arrived");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    };
+    assert!(texture.size()[0] >= 16);
+    super::icons::publish(&ctx, false);
+    assert!(super::icons::system_icon(&ctx, "a.txt", false, 16.0).is_none());
+}
+
+#[test]
+fn quick_double_clicks_in_a_row_each_open_something() {
+    let ctx = egui::Context::default();
+    let spot = egui::pos2(50.0, 20.0);
+    let run = |time: f64, events: Vec<egui::Event>| {
+        let mut opened = false;
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(200.0, 100.0),
+            )),
+            time: Some(time),
+            events,
+            ..Default::default()
+        };
+        ctx.run_ui(input, |ui| {
+            let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(200.0, 40.0));
+            let response = ui.allocate_rect(rect, egui::Sense::click());
+            opened = super::browser::paired_click(ui.ctx(), &response);
+        })
+        .textures_delta
+        .clear();
+        opened
+    };
+    let press = |pressed| egui::Event::PointerButton {
+        pos: spot,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    run(0.0, vec![egui::Event::PointerMoved(spot)]);
+    let mut opened = Vec::new();
+    let mut time = 1.0;
+    for _ in 0..4 {
+        run(time, vec![press(true)]);
+        opened.push(run(time + 0.02, vec![press(false)]));
+        time += 0.12;
+    }
+    assert_eq!(opened, [false, true, false, true]);
+    run(time + 1.0, vec![press(true)]);
+    assert!(!run(time + 1.02, vec![press(false)]));
+    run(time + 2.0, vec![press(true)]);
+    assert!(!run(time + 2.02, vec![press(false)]), "too slow to pair");
 }

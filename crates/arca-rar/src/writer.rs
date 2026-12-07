@@ -599,13 +599,15 @@ fn open_regular(path: &Path) -> io::Result<File> {
             "source is a symbolic link",
         ));
     }
-    options.open(path).map_err(|e| {
-        #[cfg(unix)]
+    #[cfg(unix)]
+    return options.open(path).map_err(|e| {
         if e.raw_os_error() == Some(libc::ELOOP) {
             return io::Error::new(e.kind(), "source became a symbolic link");
         }
         e
-    })
+    });
+    #[cfg(not(unix))]
+    options.open(path)
 }
 
 // RAR has six levels where Arca has ten.

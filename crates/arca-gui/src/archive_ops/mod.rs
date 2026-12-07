@@ -288,10 +288,9 @@ pub(crate) fn download_update(
 
 /// Runs the installer and stands aside.
 ///
-/// `/update=1` is ours, not Inno's, and tells the installer two things: not to
-/// restart the Explorer to replace the shell menu DLL -- it is left in place
-/// for the next boot and the old one still works -- and to open Arca again when
-/// it finishes.
+/// `/update=1` is ours, not Inno's, and tells the installer to open Arca again
+/// when it finishes. The Explorer is never closed by the installer: it moves
+/// the shell menu DLL it holds aside instead.
 ///
 /// Arca is deliberately not closed here: Inno sees that the program it is about
 /// to replace is open and closes it itself.
@@ -688,11 +687,11 @@ pub(crate) fn run_job_blocking(
             if inputs.is_empty() {
                 return Err(s.nothing_to_do.to_string());
             }
-            let extra: Vec<arca_zip::Addition> = collect_files(&inputs)
+            let extra: Vec<arca_zip::Addition> = collect_tree(&inputs)
                 .map_err(|e| e.to_string())?
                 .into_iter()
                 .map(|(source, name)| arca_zip::Addition {
-                    source: Some(source),
+                    source: (!name.ends_with('/')).then_some(source),
                     name: format!("{dir}{name}"),
                     codec,
                     level,
@@ -701,7 +700,8 @@ pub(crate) fn run_job_blocking(
             if extra.is_empty() {
                 return Err(s.nothing_to_do.to_string());
             }
-            let n = extra.len();
+            let files = extra.iter().filter(|a| a.source.is_some()).count();
+            let n = if files == 0 { extra.len() } else { files };
             rewrite_zip(&archive, |temp| {
                 edit::add_entries(&archive, temp, password.as_deref(), &extra, notify)
             })?;

@@ -84,7 +84,7 @@ fn compressed_tars_round_trip_under_every_name() {
             ok(dir, &["create", &name, "src", "-l", "fast", "-j", threads]);
             let listing = ok(dir, &["list", &name]);
             assert!(listing.contains("src/sub/\u{00f1}.txt"), "{listing}");
-            assert!(ok(dir, &["test", &name]).contains("3 entries verified"));
+            assert!(ok(dir, &["test", &name]).contains("5 entries verified"));
             let out = format!("out-{ext}");
             ok(dir, &["extract", &name, "-o", &out]);
             same_tree(&dir.join("src"), &dir.join(&out).join("src"));
@@ -167,7 +167,7 @@ fn the_contents_decide_the_codec_and_whether_it_is_a_tar() {
         }
         let elsewhere = format!("really-{ext}.tar.xz");
         fs::copy(dir.join(&real), dir.join(&elsewhere)).unwrap();
-        assert!(ok(dir, &["test", &elsewhere]).contains("3 entries verified"));
+        assert!(ok(dir, &["test", &elsewhere]).contains("5 entries verified"));
         let plain = format!("plain.{ext}");
         ok(dir, &["create", &plain, "src/sub/\u{00f1}.txt"]);
         let misnamed = format!("plain.{}", tars[0]);
@@ -303,7 +303,7 @@ fn a_tar_behind_a_bare_gz_suffix_is_still_a_tar() {
         fs::copy(dir.join("real.tar.gz"), dir.join(name)).unwrap();
         assert!(ok(dir, &["list", name]).contains("src/big.bin"), "{name}");
         assert!(
-            ok(dir, &["test", name]).contains("3 entries verified"),
+            ok(dir, &["test", name]).contains("5 entries verified"),
             "{name}"
         );
         let out = format!("out-{name}");

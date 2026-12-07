@@ -37,9 +37,9 @@ fn the_program_is_the_stub_followed_by_a_zip_and_its_trailer() {
     assert!(!trailer.console());
     let mut zip = ZipArchive::open(Window::payload(file).unwrap()).unwrap();
     let names: Vec<_> = zip.entries().iter().map(|e| e.name.clone()).collect();
-    assert_eq!(names, ["src/a.txt", "src/sub/b.bin"]);
+    assert_eq!(names, ["src/", "src/a.txt", "src/sub/", "src/sub/b.bin"]);
     let mut data = Vec::new();
-    zip.extract_to(0, &mut data).unwrap();
+    zip.extract_to(1, &mut data).unwrap();
     assert_eq!(data, b"alpha");
     assert!(fs::read_dir(dir).unwrap().all(|e| !e
         .unwrap()
@@ -62,7 +62,7 @@ fn the_program_reads_as_a_zip_from_its_first_byte() {
     let mut zip = ZipArchive::open(fs::File::open(dir.join("setup.exe")).unwrap()).unwrap();
     assert_eq!(zip.entries()[0].offset, 20);
     let mut data = Vec::new();
-    zip.extract_to(1, &mut data).unwrap();
+    zip.extract_to(3, &mut data).unwrap();
     assert_eq!(data, vec![9u8; 100_000]);
     for (args, says) in [
         (&["list", "setup.exe"], "src/sub/b.bin"),

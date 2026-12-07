@@ -1,8 +1,9 @@
+use super::keymap::{Keymap, COMMANDS};
 use super::theme::{hex, mono_font, palette_of, text_font, text_size};
 use super::themes::{self, Theme};
 use super::widgets::*;
 use super::*;
-use crate::settings::{TitleBar, TEXT_LEAST, TEXT_MOST};
+use crate::settings::{FileIcons, TitleBar, TEXT_LEAST, TEXT_MOST};
 use eframe::egui::{self, RichText};
 use egui_phosphor::regular as icon;
 
@@ -26,54 +27,56 @@ pub(crate) fn dialog_max_height(window: f32) -> f32 {
     (window - 96.0).max(160.0)
 }
 
-type ShortcutRow = (&'static [&'static str], &'static str);
+type ShortcutRow = (Vec<String>, &'static str);
 
-pub(crate) fn shortcut_rows(s: &'static Strings) -> [Vec<ShortcutRow>; 2] {
-    [
-        vec![
-            (&["ctrl-o"], s.open),
-            (&["ctrl-n"], s.compress),
-            (&["ctrl-e"], s.extract_all),
-            (&["alt-w"], s.extract_here),
-            (&["f3"], s.view_word),
-            (&["ctrl-t"], s.test_word),
-            (&["f5"], s.refresh_word),
-            (&["ctrl-f"], s.find_word),
-            (&["ctrl-z"], s.undo_word),
-            (&["ctrl-a"], s.select_all),
-            (&["ctrl-i"], s.invert_selection),
-            (&["escape"], s.clear_selection),
-            (&["space"], s.toggle_word),
-            (&["+", "-"], s.select_group),
-            (&["f2"], s.rename_word),
-            (&["delete"], s.delete_word),
-            (&["ctrl-shift-n"], s.new_folder),
-            (&["ctrl-d"], s.duplicate_word),
-            (&["alt-enter"], s.properties_word),
-            (&["alt-p"], s.preview_panel),
-            (&["ctrl-w"], s.close_window),
-        ],
-        vec![
-            (&["f1"], s.shortcuts_title),
-            (&["ctrl-c"], s.copy_word),
-            (&["ctrl-x"], s.cut_word),
-            (&["ctrl-v"], s.paste_word),
-            (&["ctrl-shift-c"], s.copy_names),
-            (&["ctrl-l", "alt-d", "f4"], s.edit_path),
-            (&["ctrl-k"], s.search_word),
-            (&["enter"], s.open_word),
-            (&["backspace", "left", "alt-up"], s.up),
-            (&["right"], s.enter_folder),
-            (&["alt-left"], s.back),
-            (&["alt-right"], s.forward),
-            (&["up", "down"], s.move_word),
-            (&["home", "end"], s.move_word),
-            (&["pageup", "pagedown"], s.move_word),
-            (&["tab"], s.focus_word),
-            (&["shift-f10"], s.context_menu),
-            (&["a"], s.jump_word),
-        ],
+/// The keys that do not change, as the second column of the table shows them.
+pub(crate) fn fixed_rows(s: &'static Strings) -> Vec<(&'static [&'static str], &'static str)> {
+    vec![
+        (&["ctrl-c"], s.copy_word),
+        (&["ctrl-x"], s.cut_word),
+        (&["ctrl-v"], s.paste_word),
+        (&["ctrl-a"], s.select_all),
+        (&["escape"], s.clear_selection),
+        (&["space"], s.toggle_word),
+        (&["+", "-"], s.select_group),
+        (&["delete"], s.delete_word),
+        (&["enter"], s.open_word),
+        (&["backspace", "left"], s.up),
+        (&["right"], s.enter_folder),
+        (&["up", "down"], s.move_word),
+        (&["home", "end"], s.move_word),
+        (&["pageup", "pagedown"], s.move_word),
+        (&["tab"], s.focus_word),
+        (&["a"], s.jump_word),
+        (&["ctrl-1", "ctrl-9"], s.go_to_tab),
+        (&["ctrl-plus", "ctrl-minus", "ctrl-0"], s.text_size_title),
     ]
+}
+
+/// The table of keys: the commands with whatever keys they have now, then the
+/// keys that cannot be changed.
+pub(crate) fn shortcut_rows(map: &Keymap, s: &'static Strings) -> [Vec<ShortcutRow>; 2] {
+    let commands = COMMANDS
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| !map.chords(*index).is_empty())
+        .map(|(index, command)| {
+            let keys = map
+                .chords(index)
+                .iter()
+                .map(|chord| chord.label(s))
+                .collect();
+            (keys, command.label(s))
+        })
+        .collect();
+    let fixed = fixed_rows(s)
+        .into_iter()
+        .map(|(keys, what)| {
+            let keys = keys.iter().map(|key| shortcut_label(key, s)).collect();
+            (keys, what)
+        })
+        .collect();
+    [commands, fixed]
 }
 
 pub(crate) fn keystroke(spec: &str, mac: bool, s: &'static Strings) -> String {
@@ -103,7 +106,12 @@ pub(crate) fn keystroke(spec: &str, mac: bool, s: &'static Strings) -> String {
             "end" => s.key_end.into(),
             "pageup" => s.key_page_up.into(),
             "pagedown" => s.key_page_down.into(),
-            other => other.to_uppercase(),
+            other => super::keymap::key_named(other)
+                .filter(|key| key.symbol_or_name().chars().count() == 1)
+                .map_or_else(
+                    || other.to_uppercase(),
+                    |key| key.symbol_or_name().to_string(),
+                ),
         })
         .collect();
     parts.join(if mac { "" } else { "+" })
@@ -116,10 +124,9 @@ pub(crate) fn shortcut_label(spec: &str, s: &'static Strings) -> String {
     keystroke(spec, cfg!(target_os = "macos"), s)
 }
 
-fn shortcuts_table(ui: &mut egui::Ui, s: &'static Strings) {
-    let mac = cfg!(target_os = "macos");
+fn shortcuts_table(ui: &mut egui::Ui, map: &Keymap, s: &'static Strings) {
     ui.columns(2, |columns| {
-        for (column, rows) in columns.iter_mut().zip(shortcut_rows(s)) {
+        for (column, rows) in columns.iter_mut().zip(shortcut_rows(map, s)) {
             egui::Grid::new(ui_id(column, "keys"))
                 .num_columns(2)
                 .min_col_width(120.0)
@@ -128,7 +135,7 @@ fn shortcuts_table(ui: &mut egui::Ui, s: &'static Strings) {
                     for (keys, what) in rows {
                         ui.horizontal(|ui| {
                             for key in keys {
-                                kbd(ui, &keystroke(key, mac, s));
+                                kbd(ui, &key);
                             }
                         });
                         ui.label(what);
@@ -153,6 +160,7 @@ pub(crate) fn section_words(section: SettingsSection, s: &'static Strings) -> Ve
             s.text_size_title,
             s.title_bar_title,
             s.motion_title,
+            s.file_icons_title,
         ],
         SettingsSection::Views => vec![s.default_view, s.show_preview_panel, s.show_folder_tree],
         SettingsSection::Updates => vec![
@@ -162,7 +170,8 @@ pub(crate) fn section_words(section: SettingsSection, s: &'static Strings) -> Ve
             s.channel_title,
             s.channel_preview,
         ],
-        SettingsSection::Keybindings | SettingsSection::About => Vec::new(),
+        SettingsSection::Keybindings => vec![s.shortcuts_title, s.keys_change, s.keys_reset_all],
+        SettingsSection::About => Vec::new(),
     }
 }
 
@@ -228,7 +237,7 @@ impl Shell {
                         let s = self.controller.s();
                         heading(ui, s.shortcuts_title);
                         ui.add_space(8.0);
-                        shortcuts_table(ui, s);
+                        shortcuts_table(ui, &self.keymap, s);
                     }
                     ModalKind::NewFolder | ModalKind::Mask | ModalKind::Label => {
                         self.name_dialog(ui, kind)
@@ -494,28 +503,33 @@ impl Shell {
                 hex(p.link),
             );
             ui.add_space(6.0);
-            ui.vertical(|ui| {
-                ui.add_space(2.0);
-                ui.label(
-                    RichText::new(&props.name)
-                        .strong()
-                        .size(text_size(ui.style(), 3.0)),
-                );
-                let kind = if props.is_dir {
-                    s.folder_word
-                } else {
-                    s.file_word
-                };
-                ui.label(
-                    RichText::new(kind)
-                        .size(text_size(ui.style(), -1.0))
-                        .color(hex(p.muted)),
-                );
-            });
+            // The button first, so that the name wraps in what is left of
+            // the row instead of running under it.
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
                 if icon_button(ui, icon::X, s.close_word, true).clicked() {
                     close = true;
                 }
+                ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                    ui.add_space(2.0);
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(&props.name)
+                                .strong()
+                                .size(text_size(ui.style(), 3.0)),
+                        )
+                        .wrap(),
+                    );
+                    let kind = if props.is_dir {
+                        s.folder_word
+                    } else {
+                        s.file_word
+                    };
+                    ui.label(
+                        RichText::new(kind)
+                            .size(text_size(ui.style(), -1.0))
+                            .color(hex(p.muted)),
+                    );
+                });
             });
         });
         ui.add_space(10.0);
@@ -1070,9 +1084,12 @@ impl Shell {
             ui.add_space(6.0);
         }
 
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(s.content_word).strong());
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        sides(
+            ui,
+            |ui| {
+                ui.label(RichText::new(s.content_word).strong());
+            },
+            |ui| {
                 if secondary_button(ui, s.remove_all, count > 0).clicked() {
                     self.controller.state.pending_inputs.clear();
                 }
@@ -1084,8 +1101,8 @@ impl Shell {
                         self.begin_dialog(DialogKind::PickInputs { folders: true });
                     }
                 });
-            });
-        });
+            },
+        );
         ui.add_space(4.0);
         let mut remove = None;
         egui::Frame::new()
@@ -1485,13 +1502,20 @@ impl Shell {
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
                     ui.add_space(20.0);
-                    ui.label(RichText::new(title).font(theme::display(15.0)).strong());
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.add_space(8.0);
-                        if icon_button(ui, icon::X, s.cancel, true).clicked() {
-                            self.cancel_modal(ModalKind::Settings);
-                        }
-                    });
+                    let mut cancel = false;
+                    sides(
+                        ui,
+                        |ui| {
+                            ui.label(RichText::new(title).font(theme::display(15.0)).strong());
+                        },
+                        |ui| {
+                            ui.add_space(8.0);
+                            cancel = icon_button(ui, icon::X, s.cancel, true).clicked();
+                        },
+                    );
+                    if cancel {
+                        self.cancel_modal(ModalKind::Settings);
+                    }
                 },
             )
             .response
@@ -1537,7 +1561,7 @@ impl Shell {
             SettingsSection::Passwords => self.settings_passwords(ui),
             SettingsSection::Appearance => self.settings_appearance(ui),
             SettingsSection::Views => self.settings_views(ui),
-            SettingsSection::Keybindings => shortcuts_table(ui, s),
+            SettingsSection::Keybindings => self.settings_keys(ui),
             SettingsSection::Updates => self.settings_updates(ui),
             SettingsSection::About => {
                 egui::Frame::new()
@@ -1876,7 +1900,28 @@ impl Shell {
                 &[(s.title_bar_system, !custom), (s.title_bar_custom, custom)],
             );
         });
-        if chosen.is_none() && size_step.is_none() && !motion_changed && bar_pick.is_none() {
+        ui.add_space(12.0);
+        section_title(ui, s.file_icons_title);
+        let system = self.controller.state.settings.file_icons == FileIcons::System;
+        let mut icons_pick = None;
+        card(
+            ui,
+            s.file_icons_title,
+            Some(s.file_icons_hint),
+            false,
+            |ui| {
+                icons_pick = segmented(
+                    ui,
+                    &[(s.title_bar_system, system), (s.title_bar_custom, !system)],
+                );
+            },
+        );
+        if chosen.is_none()
+            && size_step.is_none()
+            && !motion_changed
+            && bar_pick.is_none()
+            && icons_pick.is_none()
+        {
             return;
         }
         self.controller.update_settings(|settings| {
@@ -1894,6 +1939,13 @@ impl Shell {
                     TitleBar::System
                 } else {
                     TitleBar::Custom
+                };
+            }
+            if let Some(i) = icons_pick {
+                settings.file_icons = if i == 0 {
+                    FileIcons::System
+                } else {
+                    FileIcons::Arca
                 };
             }
         });
@@ -1995,14 +2047,20 @@ impl Shell {
                 ui.separator();
                 ui.horizontal(|ui| {
                     ui.add_space(8.0);
-                    ui.label(
-                        egui::RichText::new(fill(s.custom_themes_in, &[("path", &folder)]))
-                            .small()
-                            .color(hex(p.muted)),
+                    sides(
+                        ui,
+                        |ui| {
+                            ui.label(
+                                egui::RichText::new(fill(s.custom_themes_in, &[("path", &folder)]))
+                                    .small()
+                                    .color(hex(p.muted)),
+                            );
+                        },
+                        |ui| {
+                            add = secondary_button(ui, &format!("+  {}", s.add_theme), true)
+                                .clicked();
+                        },
                     );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        add = secondary_button(ui, &format!("+  {}", s.add_theme), true).clicked();
-                    });
                 });
             });
         LibraryClicks { pick, remove, add }
@@ -2131,6 +2189,91 @@ impl Shell {
                 ThemePreference::Light
             });
         }
+    }
+
+    fn settings_keys(&mut self, ui: &mut egui::Ui) {
+        let s = self.controller.s();
+        let p = palette_of(ui.ctx());
+        section_title(ui, s.keys_commands);
+        muted(ui, s.keys_hint);
+        if let Some(notice) = &self.key_notice {
+            ui.label(RichText::new(notice).color(hex(p.focus)));
+        }
+        ui.add_space(6.0);
+        let mut change = None;
+        let mut clear = None;
+        let mut reset = None;
+        egui::Grid::new("arca-keys-grid")
+            .num_columns(3)
+            .spacing([12.0, 6.0])
+            .show(ui, |ui| {
+                for (index, command) in COMMANDS.iter().enumerate() {
+                    ui.label(command.label(s));
+                    ui.horizontal(|ui| {
+                        if self.capturing == Some(index) {
+                            ui.label(RichText::new(s.keys_press).italics().color(hex(p.focus)));
+                        } else if self.keymap.chords(index).is_empty() {
+                            ui.label(RichText::new(s.keys_none).color(hex(p.muted)));
+                        } else {
+                            for chord in self.keymap.chords(index) {
+                                kbd(ui, &chord.label(s));
+                            }
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        if ui.small_button(s.keys_change).clicked() {
+                            change = Some(index);
+                        }
+                        let bound = !self.keymap.chords(index).is_empty();
+                        if icon_button(ui, icon::X, s.keys_remove, bound).clicked() {
+                            clear = Some(index);
+                        }
+                        let moved = !self.keymap.is_default(index);
+                        if icon_button(ui, icon::ARROW_COUNTER_CLOCKWISE, s.keys_reset, moved)
+                            .clicked()
+                        {
+                            reset = Some(index);
+                        }
+                    });
+                    ui.end_row();
+                }
+            });
+        ui.add_space(8.0);
+        let untouched = (0..COMMANDS.len()).all(|index| self.keymap.is_default(index));
+        let reset_all = secondary_button(ui, s.keys_reset_all, !untouched).clicked();
+        if change.is_some() {
+            self.capturing = change;
+            self.key_notice = None;
+        } else if clear.is_some() || reset.is_some() || reset_all {
+            if let Some(index) = clear {
+                self.keymap.clear(index);
+            }
+            if let Some(index) = reset {
+                self.keymap.reset(index);
+            }
+            if reset_all {
+                self.keymap = Keymap::default();
+            }
+            self.capturing = None;
+            self.key_notice = None;
+            self.keys_changed();
+        }
+        ui.add_space(12.0);
+        section_title(ui, s.keys_fixed);
+        egui::Grid::new("arca-fixed-keys")
+            .num_columns(2)
+            .spacing([12.0, 6.0])
+            .show(ui, |ui| {
+                for (keys, what) in fixed_rows(s) {
+                    ui.horizontal(|ui| {
+                        for key in keys {
+                            kbd(ui, &shortcut_label(key, s));
+                        }
+                    });
+                    ui.label(what);
+                    ui.end_row();
+                }
+            });
     }
 
     fn settings_updates(&mut self, ui: &mut egui::Ui) {

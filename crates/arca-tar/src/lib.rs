@@ -179,7 +179,8 @@ fn text_field(field: &[u8]) -> String {
 }
 
 /// The permissions to record for a file going into a tar: its own on Unix, so
-/// a program stays runnable once extracted, and an ordinary file's elsewhere.
+/// a program stays runnable once extracted, and elsewhere an ordinary file's,
+/// or for a folder one that can still be entered.
 pub fn mode_of(meta: &std::fs::Metadata) -> u32 {
     #[cfg(unix)]
     {
@@ -188,8 +189,11 @@ pub fn mode_of(meta: &std::fs::Metadata) -> u32 {
     }
     #[cfg(not(unix))]
     {
-        let _ = meta;
-        0o644
+        if meta.is_dir() {
+            0o755
+        } else {
+            0o644
+        }
     }
 }
 

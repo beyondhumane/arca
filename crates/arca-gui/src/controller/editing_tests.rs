@@ -52,12 +52,12 @@ fn a_tar_gz_can_be_changed_and_the_change_taken_back() {
     });
     settle(&mut app);
     assert!(!app.state.error, "{}", app.state.notice);
-    assert_eq!(names(&app), ["source/b.txt"]);
+    assert_eq!(names(&app), ["source/", "source/b.txt"]);
     assert!(app.state.undo.is_some());
     app.undo_last();
     settle(&mut app);
     assert_eq!(fs::read(&archive).unwrap(), before);
-    assert_eq!(names(&app), ["source/a.txt", "source/b.txt"]);
+    assert_eq!(names(&app), ["source/", "source/a.txt", "source/b.txt"]);
 }
 
 #[test]

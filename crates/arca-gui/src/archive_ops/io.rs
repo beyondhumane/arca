@@ -1209,7 +1209,13 @@ pub(crate) fn test_archive(
 }
 
 pub(crate) fn collect_files(inputs: &[PathBuf]) -> std::io::Result<Vec<(PathBuf, String)>> {
-    collect_sources(inputs, false, &mut Vec::new())
+    collect_sources(inputs, false, Some(&mut Vec::new()))
+}
+
+/// [`collect_files`] with the folders as well, each named with a slash at the
+/// end, so that an empty one is not lost on the way in.
+pub(crate) fn collect_tree(inputs: &[PathBuf]) -> std::io::Result<Vec<(PathBuf, String)>> {
+    collect_sources(inputs, true, Some(&mut Vec::new()))
 }
 
 /// Ceilings for walking the sources of a new RAR archive. The writer checks
@@ -1369,11 +1375,12 @@ pub(crate) fn collect_rar_sources(
 type Link = (String, String, i64);
 
 /// The files under `inputs`, the folders too when `directories`, and in
-/// `links` the symbolic links among them, which are never followed.
+/// `links` the symbolic links among them, which are never followed. Without
+/// `links` anything that is neither a file nor a folder is an error.
 fn collect_sources(
     inputs: &[PathBuf],
     directories: bool,
-    links: &mut Vec<Link>,
+    mut links: Option<&mut Vec<Link>>,
 ) -> std::io::Result<Vec<(PathBuf, String)>> {
     fn walk(
         p: &Path,
@@ -1381,7 +1388,7 @@ fn collect_sources(
         base: &Path,
         out: &mut Vec<(PathBuf, String)>,
         directories: bool,
-        links: &mut Vec<Link>,
+        links: &mut Option<&mut Vec<Link>>,
     ) -> std::io::Result<()> {
         let rel = p.strip_prefix(base).unwrap_or(p);
         let name = rel.to_string_lossy().replace('\\', "/");
@@ -1396,13 +1403,15 @@ fn collect_sources(
             }
         } else if meta.is_file() {
             out.push((p.to_path_buf(), name));
-        } else if directories {
+        } else if let Some(links) = links {
+            if let Some(target) = arca_tar::link_target(p, &meta) {
+                links.push((name, target, mtime_of(&meta)));
+            }
+        } else {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
                 "7z sources must be regular files or directories",
             ));
-        } else if let Some(target) = arca_tar::link_target(p, &meta) {
-            links.push((name, target, mtime_of(&meta)));
         }
         Ok(())
     }
@@ -1411,7 +1420,7 @@ fn collect_sources(
     for e in inputs {
         let base = e.parent().unwrap_or(Path::new(""));
         let meta = fs::symlink_metadata(e)?;
-        walk(e, meta, base, &mut v, directories, links)?;
+        walk(e, meta, base, &mut v, directories, &mut links)?;
     }
     Ok(v)
 }
@@ -1541,7 +1550,11 @@ pub(crate) fn compress_with(
     }
     let own = arca_core::extraction::OwnOutput::new(out);
     let mut links = Vec::new();
-    let mut files = collect_sources(inputs, format == Format::SevenZ, &mut links)?;
+    let mut files = collect_sources(
+        inputs,
+        format.stream_tar().is_none(),
+        (format != Format::SevenZ).then_some(&mut links),
+    )?;
     files.retain(|(path, name)| name.ends_with('/') || !own.is_own(path));
     if let Some(tar) = format.stream_tar() {
         if !(inputs.len() == 1 && files.len() == 1 && inputs[0].is_file()) {
@@ -1590,11 +1603,12 @@ pub(crate) fn compress_with(
             let mut sources = Vec::with_capacity(files.len());
             for (path, name) in &files {
                 let meta = fs::metadata(path)?;
-                source_bytes += meta.len();
+                let size = if meta.is_dir() { 0 } else { meta.len() };
+                source_bytes += size;
                 sources.push(arca_zip::Source {
                     path: path.clone(),
                     name: name.clone(),
-                    size: meta.len(),
+                    size,
                     mtime: mtime_of(&meta),
                     codec,
                     level,
@@ -1619,6 +1633,11 @@ pub(crate) fn compress_with(
                         return Err(arca_core::Error::Cancelled);
                     }
                     let meta = fs::metadata(path)?;
+                    if name.ends_with('/') {
+                        let (time, mode) = (mtime_of(&meta), arca_tar::mode_of(&meta));
+                        w.add(name, 0, time, mode, std::io::empty())?;
+                        continue;
+                    }
                     let f = BufReader::with_capacity(BUF, File::open(path)?);
                     w.add(
                         name,
@@ -1635,10 +1654,7 @@ pub(crate) fn compress_with(
             let sources = (files.as_slice(), links.as_slice());
             staged_parts(out, volume, |raw| {
                 if format == Format::TarGz {
-                    let gz = flate2::write::GzEncoder::new(
-                        raw,
-                        flate2::Compression::new(level.to_flate2()),
-                    );
+                    let gz = arca_stream::gzip(raw, level)?;
                     tar_into(gz, sources, notify, &mut source_bytes)?
                         .finish()?
                         .flush()?;
@@ -1657,6 +1673,11 @@ pub(crate) fn compress_with(
                         return Err(arca_core::Error::Cancelled);
                     }
                     let meta = fs::metadata(path)?;
+                    if name.ends_with('/') {
+                        let (time, mode) = (mtime_of(&meta), arca_tar::mode_of(&meta));
+                        w.add(name, 0, time, mode, std::io::empty())?;
+                        continue;
+                    }
                     let mut f = Paced::new(
                         BufReader::with_capacity(BUF, File::open(path)?),
                         name,

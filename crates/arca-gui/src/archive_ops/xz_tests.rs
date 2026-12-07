@@ -66,9 +66,17 @@ fn tar_xz_lists_previews_tests_and_extracts() {
     assert!(leftovers(&room.0).is_empty());
     let (entries, _) = list_entries(&archive, None, GO).unwrap();
     let names: Vec<_> = entries.iter().map(|e| e.name.as_str()).collect();
-    assert_eq!(names, ["source/a.txt", "source/inner/b.bin"]);
+    assert_eq!(
+        names,
+        [
+            "source/",
+            "source/a.txt",
+            "source/inner/",
+            "source/inner/b.bin"
+        ]
+    );
     let mut preview = Vec::new();
-    read_entry(&archive, 0, &mut preview, None, GO).unwrap();
+    read_entry(&archive, 1, &mut preview, None, GO).unwrap();
     assert_eq!(preview, b"first contents");
     assert_eq!(test_archive(&archive, None, None, GO).unwrap(), (2, vec![]));
     let only: HashSet<String> = ["source/inner/b.bin".to_string()].into();
@@ -81,10 +89,18 @@ fn tar_xz_lists_previews_tests_and_extracts() {
         vec![7u8; 300_000]
     );
     let picked = room.path("picked");
-    extract(&archive, &picked, &[false, true], GO, &replace, None).unwrap();
+    extract(
+        &archive,
+        &picked,
+        &[false, false, false, true],
+        GO,
+        &replace,
+        None,
+    )
+    .unwrap();
     assert!(!picked.join("source/a.txt").exists());
     assert!(picked.join("source/inner/b.bin").exists());
-    let opened = extract_one(&archive, &entries[1], None, GO).unwrap();
+    let opened = extract_one(&archive, &entries[3], None, GO).unwrap();
     assert_eq!(fs::read(&opened).unwrap(), vec![7u8; 300_000]);
     let _ = fs::remove_dir_all(opened.parent().unwrap().parent().unwrap());
 }

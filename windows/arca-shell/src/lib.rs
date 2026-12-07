@@ -1,15 +1,24 @@
-use std::ffi::c_void;
-use std::path::PathBuf;
+use std::ffi::{c_void, OsString};
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use windows::core::*;
 use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Gdi::{
+    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush, SelectObject,
+    BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC,
+};
 use windows::Win32::System::Com::*;
 use windows::Win32::System::Ole::{ReleaseStgMedium, CF_HDROP};
 use windows::Win32::System::Registry::HKEY;
+use windows::Win32::System::Threading::GetCurrentProcessId;
+use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetDpiForWindow, GetSystemMetricsForDpi};
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, InsertMenuW, HMENU, MF_BYPOSITION, MF_POPUP, MF_SEPARATOR,
-    MF_STRING,
+    AppendMenuW, CreatePopupMenu, DestroyIcon, DestroyMenu, DrawIconEx, GetForegroundWindow,
+    GetWindowThreadProcessId, InsertMenuItemW, DI_FLAGS, DI_MASK, DI_NORMAL, HICON, HMENU,
+    MENUITEMINFOW, MF_SEPARATOR, MF_STRING, MIIM_BITMAP, MIIM_STRING, MIIM_SUBMENU, SM_CXSMICON,
 };
 
 const CLSID_ARCA: GUID = GUID::from_u128(0xe075ad96_f5bd_4bff_8c33_a29d05352efa);
@@ -193,9 +202,190 @@ fn exe_path() -> Result<PathBuf> {
         if n == 0 || n >= buf.len() {
             return Err(E_FAIL.into());
         }
-        let dll = PathBuf::from(String::from_utf16_lossy(&buf[..n]));
+        let dll = PathBuf::from(OsString::from_wide(&buf[..n]));
         Ok(dll.with_file_name("arca-gui.exe"))
     }
+}
+
+// The shell splits an icon location at its last comma, so commas inside the
+// path need no quoting.
+fn icon_location(file: &Path) -> Vec<u16> {
+    file.as_os_str()
+        .encode_wide()
+        .chain(",0".encode_utf16())
+        .chain(std::iter::once(0))
+        .collect()
+}
+
+fn modern_icon() -> Result<PWSTR> {
+    let location = icon_location(&exe_path()?);
+    to_pwstr(PCWSTR(location.as_ptr()))
+}
+
+#[cfg(not(test))]
+fn icon_source() -> Result<PathBuf> {
+    exe_path()
+}
+
+#[cfg(test)]
+fn icon_source() -> Result<PathBuf> {
+    let root = std::env::var_os("SystemRoot").ok_or_else(|| Error::from(E_FAIL))?;
+    Ok(PathBuf::from(root).join(r"System32\shell32.dll"))
+}
+
+fn small_icon_size() -> i32 {
+    unsafe {
+        let mut dpi = 0;
+        let window = GetForegroundWindow();
+        if !window.0.is_null() {
+            let mut process = 0;
+            GetWindowThreadProcessId(window, Some(&mut process));
+            if process == GetCurrentProcessId() {
+                dpi = GetDpiForWindow(window);
+            }
+        }
+        if dpi == 0 {
+            dpi = GetDpiForSystem();
+        }
+        let size = GetSystemMetricsForDpi(SM_CXSMICON, if dpi == 0 { 96 } else { dpi });
+        if size > 0 {
+            size
+        } else {
+            16
+        }
+    }
+}
+
+// A menu only borrows the bitmap of an item: DestroyMenu leaves it alone, and
+// a menu built by an earlier QueryContextMenu may still be on screen after the
+// object that built it is gone. So the bitmaps are made once per size and never
+// deleted; DllCanUnloadNow keeps this DLL, and with it this cache, for the life
+// of the process, and the number of entries is bounded by the DPIs in use.
+static MENU_BITMAPS: Mutex<Vec<(i32, usize)>> = Mutex::new(Vec::new());
+
+fn cached_menu_bitmap(size: i32) -> Option<HBITMAP> {
+    let mut cache = MENU_BITMAPS.lock().ok()?;
+    if let Some(&(_, bitmap)) = cache.iter().find(|(s, _)| *s == size) {
+        return Some(HBITMAP(bitmap as *mut c_void));
+    }
+    let bitmap = menu_bitmap(&icon_source().ok()?, size)?;
+    cache.push((size, bitmap.0 as usize));
+    Some(bitmap)
+}
+
+fn menu_bitmap(source: &Path, size: i32) -> Option<HBITMAP> {
+    let file: Vec<u16> = source
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let wanted = (size as u32 & 0xFFFF) * 0x1_0001;
+    let mut icon = HICON::default();
+    unsafe {
+        let found = SHDefExtractIconW(PCWSTR(file.as_ptr()), 0, 0, Some(&mut icon), None, wanted);
+        if found != S_OK || icon.0.is_null() {
+            return None;
+        }
+        let bitmap = icon_to_pargb(icon, size);
+        let _ = DestroyIcon(icon);
+        bitmap
+    }
+}
+
+// A 32bpp top-down DIB section, deleted on drop unless handed over.
+struct Dib {
+    bitmap: HBITMAP,
+    bits: *mut u32,
+    len: usize,
+}
+
+impl Dib {
+    fn new(size: i32, fill: u32) -> Option<Dib> {
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: size,
+                biHeight: -size,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits = std::ptr::null_mut();
+        let bitmap = unsafe {
+            CreateDIBSection(HDC::default(), &info, DIB_RGB_COLORS, &mut bits, None, 0).ok()?
+        };
+        let mut dib = Dib {
+            bitmap,
+            bits: bits as *mut u32,
+            len: (size * size) as usize,
+        };
+        if dib.bits.is_null() {
+            return None;
+        }
+        dib.pixels().fill(fill);
+        Some(dib)
+    }
+
+    // The bits belong to the bitmap, which this value keeps alive, and
+    // nothing draws into it while the slice is borrowed: draw flushes
+    // GDI before returning.
+    fn pixels(&mut self) -> &mut [u32] {
+        unsafe { std::slice::from_raw_parts_mut(self.bits, self.len) }
+    }
+
+    fn into_bitmap(self) -> HBITMAP {
+        std::mem::ManuallyDrop::new(self).bitmap
+    }
+
+    fn draw(&mut self, icon: HICON, size: i32, how: DI_FLAGS) -> bool {
+        unsafe {
+            let dc = CreateCompatibleDC(HDC::default());
+            if dc.0.is_null() {
+                return false;
+            }
+            let previous = SelectObject(dc, self.bitmap);
+            let drawn = DrawIconEx(dc, 0, 0, icon, size, size, 0, None, how).is_ok();
+            SelectObject(dc, previous);
+            let _ = DeleteDC(dc);
+            let _ = GdiFlush();
+            drawn
+        }
+    }
+}
+
+impl Drop for Dib {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = DeleteObject(self.bitmap);
+        }
+    }
+}
+
+// Menus with visual styles want a 32bpp top-down premultiplied ARGB bitmap.
+// DrawIconEx onto transparent black produces exactly that for an icon with an
+// alpha channel; one without leaves alpha at zero, so the mask decides.
+fn icon_to_pargb(icon: HICON, size: i32) -> Option<HBITMAP> {
+    let mut image = Dib::new(size, 0)?;
+    if !image.draw(icon, size, DI_NORMAL) {
+        return None;
+    }
+    if image.pixels().iter().all(|p| p >> 24 == 0) {
+        let mut mask = Dib::new(size, 0x00FF_FFFF)?;
+        if !mask.draw(icon, size, DI_MASK) {
+            return None;
+        }
+        for (p, m) in image.pixels().iter_mut().zip(mask.pixels().iter()) {
+            *p = if m & 0x00FF_FFFF == 0 {
+                *p | 0xFF00_0000
+            } else {
+                0
+            };
+        }
+    }
+    Some(image.into_bitmap())
 }
 
 // Explorer is waiting on this thread. Spawning the work elsewhere keeps the
@@ -267,12 +457,7 @@ impl IExplorerCommand_Impl for Item_Impl {
     }
 
     fn GetIcon(&self, _items: Option<&IShellItemArray>) -> Result<PWSTR> {
-        let exe = exe_path()?;
-        let s: Vec<u16> = format!("{},0", exe.display())
-            .encode_utf16()
-            .chain(std::iter::once(0))
-            .collect();
-        to_pwstr(PCWSTR(s.as_ptr()))
+        modern_icon()
     }
 
     fn GetToolTip(&self, _items: Option<&IShellItemArray>) -> Result<PWSTR> {
@@ -324,12 +509,7 @@ impl IExplorerCommand_Impl for Root_Impl {
     }
 
     fn GetIcon(&self, _items: Option<&IShellItemArray>) -> Result<PWSTR> {
-        let exe = exe_path()?;
-        let s: Vec<u16> = format!("{},0", exe.display())
-            .encode_utf16()
-            .chain(std::iter::once(0))
-            .collect();
-        to_pwstr(PCWSTR(s.as_ptr()))
+        modern_icon()
     }
 
     fn GetToolTip(&self, _items: Option<&IShellItemArray>) -> Result<PWSTR> {
@@ -531,13 +711,21 @@ impl IContextMenu_Impl for ClassicMenu_Impl {
                     AppendMenuW(submenu, MF_SEPARATOR, 0, PCWSTR::null())?;
                 }
             }
-            InsertMenuW(
-                menu,
-                position,
-                MF_BYPOSITION | MF_POPUP,
-                submenu.0 as usize,
-                w!("Arca"),
-            )?;
+            let mut root = MENUITEMINFOW {
+                cbSize: std::mem::size_of::<MENUITEMINFOW>() as u32,
+                fMask: MIIM_SUBMENU | MIIM_STRING,
+                hSubMenu: submenu,
+                dwTypeData: PWSTR(w!("Arca").as_ptr() as *mut u16),
+                ..Default::default()
+            };
+            if let Some(icon) = cached_menu_bitmap(small_icon_size()) {
+                root.fMask |= MIIM_BITMAP;
+                root.hbmpItem = icon;
+            }
+            if let Err(e) = InsertMenuItemW(menu, position, true, &root) {
+                let _ = DestroyMenu(submenu);
+                return Err(e);
+            }
         }
         // Not a failure. QueryContextMenu returns how many items it added
         // inside the HRESULT itself, and in this crate the trait returns
@@ -813,6 +1001,219 @@ mod tests {
         }
         for name in ["a.txt", "a.r0", "a.rev", "zip", "a.q00"] {
             assert!(!is_archive(std::path::Path::new(name)), "{name}");
+        }
+    }
+
+    #[test]
+    fn the_icon_location_survives_commas_and_accents() {
+        for path in [
+            r"C:\Program Files\Arca\arca-gui.exe",
+            r"C:\a,b ñ\Ünïcode, 1\arca-gui.exe",
+            r"D:\año,2026\日本\arca-gui.exe",
+        ] {
+            let mut location = icon_location(std::path::Path::new(path));
+            let index = unsafe { PathParseIconLocationW(PWSTR(location.as_mut_ptr())) };
+            let end = location.iter().position(|&c| c == 0).unwrap();
+            assert_eq!(index, 0, "{path}");
+            assert_eq!(String::from_utf16(&location[..end]).unwrap(), path);
+        }
+    }
+
+    mod classic_menu_icon {
+        use super::super::*;
+        use std::cell::RefCell;
+        use windows::Win32::Graphics::Gdi::{CreateBitmap, GetObjectW, DIBSECTION};
+        use windows::Win32::System::Threading::{
+            GetCurrentProcess, GetGuiResources, GR_GDIOBJECTS, GR_USEROBJECTS,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateIconIndirect, GetMenuItemCount, GetMenuItemInfoW, ICONINFO, MFT_SEPARATOR,
+            MIIM_FTYPE, MIIM_ID,
+        };
+
+        fn classic(paths: &[&str]) -> IContextMenu {
+            ClassicMenu {
+                paths: RefCell::new(paths.iter().map(PathBuf::from).collect()),
+            }
+            .into()
+        }
+
+        // Straight through the vtable: the wrapper calls .ok() on the
+        // HRESULT, and the item count it carries would be lost.
+        fn query(menu: &IContextMenu, target: HMENU, first_id: u32) -> HRESULT {
+            unsafe {
+                (Interface::vtable(menu).QueryContextMenu)(
+                    Interface::as_raw(menu),
+                    target,
+                    0,
+                    first_id,
+                    0x7FFF,
+                    CMF_NORMAL,
+                )
+            }
+        }
+
+        fn item(menu: HMENU, at: u32) -> MENUITEMINFOW {
+            let mut info = MENUITEMINFOW {
+                cbSize: std::mem::size_of::<MENUITEMINFOW>() as u32,
+                fMask: MIIM_BITMAP | MIIM_SUBMENU | MIIM_ID | MIIM_FTYPE,
+                ..Default::default()
+            };
+            unsafe { GetMenuItemInfoW(menu, at, true, &mut info).unwrap() };
+            info
+        }
+
+        fn pixels(bitmap: HBITMAP, size: i32) -> Vec<u32> {
+            let mut section = DIBSECTION::default();
+            let len = std::mem::size_of::<DIBSECTION>() as i32;
+            unsafe {
+                let got = GetObjectW(
+                    bitmap,
+                    len,
+                    Some(&mut section as *mut DIBSECTION as *mut c_void),
+                );
+                assert_eq!(got, len);
+                assert_eq!(section.dsBm.bmWidth, size);
+                assert_eq!(section.dsBm.bmHeight, size);
+                assert_eq!(section.dsBm.bmBitsPixel, 32);
+                std::slice::from_raw_parts(
+                    section.dsBm.bmBits as *const u32,
+                    (size * size) as usize,
+                )
+                .to_vec()
+            }
+        }
+
+        fn gui_objects() -> (u32, u32) {
+            unsafe {
+                let me = GetCurrentProcess();
+                (
+                    GetGuiResources(me, GR_GDIOBJECTS),
+                    GetGuiResources(me, GR_USEROBJECTS),
+                )
+            }
+        }
+
+        // Red on the left half, transparent on the right, and no alpha
+        // channel: the kind of icon only the mask can describe.
+        fn icon_without_alpha() -> HICON {
+            let colour = vec![0x00FF_0000u32; 16 * 16];
+            let mask: Vec<u8> = (0..16).flat_map(|_| [0x00u8, 0xFF]).collect();
+            unsafe {
+                let colour = CreateBitmap(16, 16, 1, 32, Some(colour.as_ptr() as *const c_void));
+                let mask = CreateBitmap(16, 16, 1, 1, Some(mask.as_ptr() as *const c_void));
+                let icon = CreateIconIndirect(&ICONINFO {
+                    fIcon: TRUE,
+                    xHotspot: 0,
+                    yHotspot: 0,
+                    hbmMask: mask,
+                    hbmColor: colour,
+                })
+                .unwrap();
+                let _ = DeleteObject(colour);
+                let _ = DeleteObject(mask);
+                icon
+            }
+        }
+
+        // All in one test: GDI and USER counters are per process, and tests
+        // in other threads would move them.
+        #[test]
+        fn the_root_item_gets_the_icon_and_nothing_leaks() {
+            let source = icon_source().unwrap();
+
+            for size in [16, 20, 24, 32, 48] {
+                let bitmap = menu_bitmap(&source, size).expect("shell32 has icon 0");
+                let px = pixels(bitmap, size);
+                let alpha: Vec<u32> = px.iter().map(|p| p >> 24).collect();
+                assert!(alpha.contains(&0), "{size}: some of it is transparent");
+                assert!(alpha.contains(&0xFF), "{size}: some of it is opaque");
+                for p in px {
+                    let a = p >> 24;
+                    let premultiplied = [16, 8, 0].iter().all(|shift| (p >> shift) & 0xFF <= a);
+                    assert!(premultiplied, "{size}: {p:#010x} is not premultiplied");
+                }
+                unsafe {
+                    let _ = DeleteObject(bitmap);
+                }
+            }
+
+            let icon = icon_without_alpha();
+            let bitmap = icon_to_pargb(icon, 16).unwrap();
+            let px = pixels(bitmap, 16);
+            assert_eq!(px[0], 0xFFFF_0000);
+            assert_eq!(px[15], 0);
+            unsafe {
+                let _ = DeleteObject(bitmap);
+                let _ = DestroyIcon(icon);
+            }
+
+            let missing = std::path::Path::new(r"C:\nowhere\arca-gui.exe");
+            assert!(menu_bitmap(missing, 16).is_none());
+            let no_icons = std::env::current_exe().unwrap();
+            assert!(menu_bitmap(&no_icons, 16).is_none());
+
+            let menu = classic(&[r"C:\x\game.zip"]);
+            unsafe {
+                let target = CreatePopupMenu().unwrap();
+                let started = std::time::Instant::now();
+                assert_eq!(query(&menu, target, 100).0, 5);
+                eprintln!("first QueryContextMenu: {:?}", started.elapsed());
+                assert_eq!(GetMenuItemCount(target), 1);
+                let root = item(target, 0);
+                assert!(!root.hbmpItem.0.is_null());
+                assert!(!root.hSubMenu.0.is_null());
+                assert!(!(100..105).contains(&root.wID));
+
+                let sub = root.hSubMenu;
+                assert_eq!(GetMenuItemCount(sub), 6);
+                assert_eq!(item(sub, 0).wID, 100);
+                let line = item(sub, 1);
+                assert!(line.fType.0 & MFT_SEPARATOR.0 != 0);
+                assert_eq!(line.wID, 0);
+                for (at, id) in [(2, 101), (3, 102), (4, 103), (5, 104)] {
+                    assert_eq!(item(sub, at).wID, id);
+                    assert!(item(sub, at).hbmpItem.0.is_null());
+                }
+                DestroyMenu(target).unwrap();
+
+                let target = CreatePopupMenu().unwrap();
+                assert_eq!(query(&classic(&[r"C:\x\notes.txt"]), target, 1).0, 2);
+                assert!(!item(target, 0).hbmpItem.0.is_null());
+                DestroyMenu(target).unwrap();
+            }
+
+            let before = gui_objects();
+            let started = std::time::Instant::now();
+            for _ in 0..200 {
+                let menu = classic(&[r"C:\x\game.zip"]);
+                unsafe {
+                    for _ in 0..2 {
+                        let target = CreatePopupMenu().unwrap();
+                        assert_eq!(query(&menu, target, 1).0, 5);
+                        DestroyMenu(target).unwrap();
+                    }
+                }
+            }
+            let per_call = started.elapsed() / 400;
+            for _ in 0..200 {
+                let bitmap = menu_bitmap(&source, 16).unwrap();
+                let icon = icon_without_alpha();
+                let converted = icon_to_pargb(icon, 16).unwrap();
+                unsafe {
+                    let _ = DeleteObject(bitmap);
+                    let _ = DeleteObject(converted);
+                    let _ = DestroyIcon(icon);
+                }
+                assert!(menu_bitmap(missing, 16).is_none());
+            }
+            let after = gui_objects();
+            assert!(after.0 <= before.0 + 4, "GDI {before:?} -> {after:?}");
+            assert!(after.1 <= before.1 + 4, "USER {before:?} -> {after:?}");
+            assert!(
+                per_call < std::time::Duration::from_millis(16),
+                "{per_call:?}"
+            );
         }
     }
 

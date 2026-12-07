@@ -7,6 +7,7 @@ pub(crate) enum RowAction {
     NewFolderWith,
     Open,
     OpenInPane,
+    OpenInNewTab,
     OpenWith,
     ExtractSelection,
     ExtractHere,
@@ -38,10 +39,11 @@ pub(crate) enum RowAction {
 }
 
 impl RowAction {
-    pub(crate) const ALL: [RowAction; 31] = [
+    pub(crate) const ALL: [RowAction; 32] = [
         RowAction::NewFolderWith,
         RowAction::Open,
         RowAction::OpenInPane,
+        RowAction::OpenInNewTab,
         RowAction::OpenWith,
         RowAction::ExtractSelection,
         RowAction::ExtractHere,
@@ -147,6 +149,7 @@ impl RowAction {
             RowAction::Properties => (s.properties_word, "alt-enter"),
             RowAction::Trash => (s.trash_word, "delete"),
             RowAction::OpenInPane => (s.open_in_pane, ""),
+            RowAction::OpenInNewTab => (s.open_in_new_tab, ""),
             RowAction::ExtractSelection => (s.extract_selected, ""),
             RowAction::ExtractHere => (s.extract_here, "alt-w"),
             RowAction::TestSelection => (s.test_selection, ""),
@@ -164,7 +167,7 @@ impl RowAction {
             RowAction::CopyPath => (s.copy_path, ""),
             RowAction::Pin => (s.pin_word, ""),
             RowAction::ExtractAll => (s.extract_all, "ctrl-e"),
-            RowAction::TestArchive => (s.test_word, "ctrl-t"),
+            RowAction::TestArchive => (s.test_word, "alt-t"),
             RowAction::Compare => (s.compare_with, ""),
             RowAction::CompareFolder => (s.compare_with_folder, ""),
             RowAction::Comment => (s.comment_action, ""),
@@ -185,6 +188,7 @@ impl RowAction {
             RowAction::Properties => icon::INFO,
             RowAction::Trash => icon::TRASH_SIMPLE,
             RowAction::OpenInPane => icon::COLUMNS_PLUS_RIGHT,
+            RowAction::OpenInNewTab => icon::TABS,
             RowAction::ExtractSelection | RowAction::ExtractAll => icon::EXPORT,
             RowAction::ExtractHere => icon::DOWNLOAD_SIMPLE,
             RowAction::TestSelection | RowAction::TestArchive => icon::CHECK_CIRCLE,
@@ -273,6 +277,7 @@ impl RowAction {
             !matches!(
                 self,
                 Self::Compress
+                    | Self::OpenInNewTab
                     | Self::CopyPath
                     | Self::Pin
                     | Self::OpenWith
@@ -486,16 +491,26 @@ pub(crate) enum Shortcut {
     Properties,
     NewFolder,
     Up,
-    CloseWindow,
+    CloseTab,
     TogglePreview,
     Duplicate,
+    NewTab,
+    CycleTab(bool),
+    /// Counted from 0; `usize::MAX` is the last one, as Ctrl+9 is in a browser.
+    GoToTab(usize),
+    Filter,
+    ToggleFolders,
+    ToggleHidden,
+    FullScreen,
+    Settings,
 }
 
-/// Reading a key press, with no state and no side effects, so the table of
-/// shortcuts can be checked without a window.
+/// Reading a key press against the keys Arca comes with, with no state and
+/// no side effects, so the table can be checked without a window.
 ///
-/// `typing` only silences the keys that carry no modifier: F5 inside a filter
-/// box is a key, but Ctrl+O is never text.
+/// `typing` silences the keys a text box keeps: F5 inside a filter box is a
+/// key, but Ctrl+O is never text.
+#[cfg(test)]
 pub(crate) fn shortcut_for(
     secondary: bool,
     shift: bool,
@@ -503,63 +518,14 @@ pub(crate) fn shortcut_for(
     key: &str,
     typing: bool,
 ) -> Option<Shortcut> {
-    // The ones the Explorer has taught everybody (Ctrl+Shift+N, Alt+Enter,
-    // Alt+Up, Alt+D, F4, Ctrl+W, Alt+P) mean here what they mean there.
-    if secondary && shift {
-        return match key {
-            "c" => Some(Shortcut::CopyNames),
-            "n" => Some(Shortcut::NewFolder),
-            _ => None,
-        };
-    }
-    if secondary {
-        return match key {
-            "o" => Some(Shortcut::Open),
-            "n" => Some(Shortcut::Compress),
-            "e" => Some(Shortcut::ExtractAll),
-            "t" => Some(Shortcut::Test),
-            "l" => Some(Shortcut::EditPath),
-            "k" => Some(Shortcut::Search),
-            "i" => Some(Shortcut::Invert),
-            "w" => Some(Shortcut::CloseWindow),
-            "z" if !typing => Some(Shortcut::Undo),
-            "d" if !typing => Some(Shortcut::Duplicate),
-            _ => None,
-        };
-    }
-    if alt {
-        return match key {
-            "w" => Some(Shortcut::ExtractHere),
-            "d" => Some(Shortcut::EditPath),
-            "p" => Some(Shortcut::TogglePreview),
-            "enter" if !typing => Some(Shortcut::Properties),
-            "up" | "arrowup" if !typing => Some(Shortcut::Up),
-            "left" | "arrowleft" if !typing => Some(Shortcut::Back),
-            "right" | "arrowright" if !typing => Some(Shortcut::Forward),
-            _ => None,
-        };
-    }
-    if shift && !secondary && !alt && key == "f10" && !typing {
-        return Some(Shortcut::ContextMenu);
-    }
-    if typing {
-        return None;
-    }
-    match key {
-        "f1" => Some(Shortcut::Shortcuts),
-        "f2" => Some(Shortcut::Rename),
-        "f3" => Some(Shortcut::View),
-        "f4" => Some(Shortcut::EditPath),
-        "f5" => Some(Shortcut::Refresh),
-        "escape" => Some(Shortcut::ClearSelection),
-        // The keypad plus and minus, where WinRAR has kept picking a group by
-        // name since before there were menus to put it in. Its third one, the
-        // keypad star for inverting, cannot be told from any other asterisk by
-        // a toolkit, so that one stays on Ctrl+I alone.
-        "+" | "plus" | "add" => Some(Shortcut::PickGroup(true)),
-        "-" | "minus" | "subtract" => Some(Shortcut::PickGroup(false)),
-        _ => None,
-    }
+    let chord = super::keymap::Chord {
+        ctrl: secondary,
+        shift,
+        alt,
+        key: super::keymap::key_named(key)?,
+    };
+    super::keymap::fixed_shortcut(chord, typing)
+        .or_else(|| super::keymap::Keymap::default().command_for(chord, typing))
 }
 
 pub(crate) fn background_event_allowed(modal: bool, native_picker: bool) -> bool {
@@ -600,6 +566,7 @@ pub(crate) fn apply_startup(controller: &mut AppController, startup: Startup) {
     // closes when it is done; one opened to browse stays.
     controller.state.one_shot = !matches!(startup, Startup::Browse(_));
     match startup {
+        Startup::Browse(Some(path)) if path.is_dir() => controller.browse_disk(&path),
         Startup::Browse(Some(path)) => controller.open(path),
         Startup::Browse(None) => controller.start_browsing(),
         Startup::Run(job) => controller.run_job(job),
@@ -621,6 +588,27 @@ pub(crate) fn side_button(button: eframe::egui::PointerButton) -> Option<Shortcu
     match button {
         eframe::egui::PointerButton::Extra1 => Some(Shortcut::Back),
         eframe::egui::PointerButton::Extra2 => Some(Shortcut::Forward),
+        _ => None,
+    }
+}
+
+/// The row F2 renames: the one under the cursor if it is selected, otherwise
+/// the only selected row. Renaming acts on the selection, as copying and
+/// deleting do; the cursor on its own only says where the keyboard is.
+pub(crate) fn rename_target(
+    rows: &[Row],
+    cursor: Option<usize>,
+    checked: impl Fn(&Row) -> bool,
+) -> Option<&Row> {
+    let under = cursor
+        .and_then(|index| rows.get(index))
+        .filter(|row| !row.up && checked(row));
+    if under.is_some() {
+        return under;
+    }
+    let mut picked = rows.iter().filter(|row| !row.up && checked(row));
+    match (picked.next(), picked.next()) {
+        (Some(only), None) => Some(only),
         _ => None,
     }
 }

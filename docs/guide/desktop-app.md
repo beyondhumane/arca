@@ -31,6 +31,12 @@ The **Panes** view puts one folder in each vertical pane. Each pane has its own 
 
 The sidebar button shows or hides the sidebar; when the window leaves too little room for the folders beside it, the sidebar shrinks to a column of icons on its own and comes back when there is room again. Drag the dividers to resize the sidebar, the panes and the preview; every width is remembered.
 
+**Settings > Appearance > File icons** (`file_icons`) chooses between the icon the system shows for each kind of file and Arca's own drawings. **System** is the default on Windows; on macOS and Linux the default is **Arca** until the system icons there have been tried on real desktops. On Linux Arca follows the freedesktop icon theme set in GNOME or KDE.
+
+## Tabs
+
+One window can hold several folders and archives in tabs, like the Windows 11 Explorer. **Ctrl+T** or **More > New tab** opens one on the current folder, or on the folder holding the open archive; **Open in new tab**, in the menu of a folder or an archive, opens one there. The row of tabs appears as soon as there is more than one. Each tab keeps its panes, selection, filter and history; going back to one does not read the archive again, unless it changed on disk meanwhile. **Ctrl+Tab**, **Ctrl+Shift+Tab** and **Ctrl+1**…**Ctrl+9** switch tabs; **Ctrl+W**, the close button or a middle click closes one; dragging one moves it. While an archive is being read, a password is asked for or an operation is shown, the tab cannot be changed.
+
 ## Selection and actions
 
 - Click selects, **Ctrl+click** toggles, **Shift+click** selects a range, **Space** toggles the cursor row and **Ctrl+A** selects the visible rows of the active pane.

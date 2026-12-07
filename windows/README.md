@@ -107,9 +107,12 @@ And the checklist:
 5. Explorer does not freeze for an instant (requirement R5)
 6. `.\build.ps1 -Remove` leaves everything as it was
 
-And the classic menu ones, which are a separate implementation:
+And the classic menu ones, which are a separate implementation. Windows 11
+already copies the packaged command into "Show more options" for files (not
+for folders), so on files the classic handler is left out; `.\build.ps1
+-Classic` registers the classic one alone to test it:
 
-7. "Show more options" on a `.zip` → **Arca** with all five
+7. "Show more options" on a `.zip` → **Arca** with all five, once
 8. "Show more options" on a `.txt` → **Arca** with the two "Add" entries only
 9. `-Remove` also deletes the keys under `HKCU\Software\Classes`
 
@@ -157,9 +160,9 @@ before registering.
   does not.
 - **The entries are fixed**: WinRAR lets the user pick which ones appear. Here
   the five are always the five.
-- **No icons on the classic menu entries**: the package icons are real now, out
-  of `windows/assets`, but the classic menu puts none on its own items. That
-  would need `MENUITEMINFOW` with a bitmap.
+- **Only the classic menu's root entry has an icon**: "Arca" shows the icon
+  from `arca-gui.exe`, drawn at the small-icon size for the DPI as a
+  premultiplied 32-bit bitmap, but the five entries under it have none.
 - **`GetCommandString` returns `E_NOTIMPL`**: Explorer has no status-bar help
   text for the classic menu entries.
 - **Signing**: distributing it needs `makeappx` plus `signtool` and a

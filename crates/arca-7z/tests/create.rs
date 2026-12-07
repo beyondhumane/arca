@@ -358,3 +358,35 @@ fn a_stop_while_files_are_looked_at_cancels() {
     assert!(matches!(result, Err(Error::Cancelled)), "{result:?}");
     assert!(!out.exists());
 }
+
+#[test]
+fn deflate_at_the_fastest_level_never_outgrows_storing() {
+    let mut state = 0x9E37_79B9_7F4A_7C15u64;
+    let noise: Vec<u8> = (0..1_000_000)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 24) as u8
+        })
+        .collect();
+    let set = set(vec![("noise.bin", noise)]);
+    let sized = |compression, level| {
+        let bytes = create(
+            &set,
+            &CreateOptions {
+                level,
+                compression,
+                ..Default::default()
+            },
+        );
+        reads_back(&bytes, &set, None);
+        bytes.len()
+    };
+    let stored = sized(Compression::Store, Level::NORMAL);
+    let fast = sized(Compression::Deflate, Level::FAST);
+    assert!(
+        fast <= stored + stored / 500,
+        "{fast} against {stored} stored"
+    );
+}

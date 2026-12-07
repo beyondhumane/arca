@@ -7,7 +7,9 @@ mod dialogs;
 mod hashes;
 mod header;
 mod highlight;
+mod icons;
 mod jobs;
+mod keymap;
 mod layout;
 mod passwords;
 mod pathbar;
@@ -15,6 +17,7 @@ mod preview;
 mod repair;
 mod search;
 mod sidebar;
+mod tabs;
 #[cfg(test)]
 mod tests;
 mod theme;
@@ -91,11 +94,17 @@ pub(crate) struct Marquee {
     to: egui::Pos2,
     pane: Option<usize>,
     base: Vec<bool>,
+    start: Option<f32>,
+    offset: f32,
 }
 
 impl Marquee {
+    /// On screen, with the corner it started from carried along by however
+    /// far the list has scrolled since.
     pub(crate) fn rect(&self) -> egui::Rect {
-        egui::Rect::from_two_pos(self.from, self.to)
+        let moved = self.start.map_or(0.0, |start| self.offset - start);
+        let from = self.from - egui::vec2(0.0, moved);
+        egui::Rect::from_two_pos(from, self.to)
     }
 }
 
@@ -309,6 +318,11 @@ pub(crate) struct Shell {
     // first entry, so the arrows and Enter work the menu and not the list.
     focus_menu: bool,
     search: Option<search::Search>,
+    keymap: keymap::Keymap,
+    // The command in Settings waiting for its new keys, and what the last
+    // change of keys has to say.
+    capturing: Option<usize>,
+    key_notice: Option<String>,
     decorated: bool,
     passwords: passwords::PasswordsPage,
 }
@@ -327,6 +341,8 @@ impl Shell {
         theme::install(ctx, &controller.state.settings, &library);
         let look = look_of(&controller.state.settings);
         let settings_now = controller.state.settings.title_bar;
+        let keymap = keymap::Keymap::from_overrides(&controller.state.settings.keys);
+        keymap::publish(ctx, &keymap);
         egui_extras::install_image_loaders(ctx);
         Self {
             filter_value: controller.state.active_pane().filter.clone(),
@@ -398,6 +414,9 @@ impl Shell {
             cursor_row: None,
             focus_menu: false,
             search: None,
+            keymap,
+            capturing: None,
+            key_notice: None,
             decorated: system_title_bar(&settings_now),
             passwords: Default::default(),
         }
@@ -488,6 +507,24 @@ impl Shell {
         !self.decorated && !cfg!(target_os = "macos")
     }
 
+    /// How much of the bottom of the window cannot be seen, in points.
+    /// Without the system's frame, winit moves the client area one pixel
+    /// down to keep the drop shadow, so its last row falls outside the
+    /// window, and Windows 11 paints its border over the row above it.
+    pub(super) fn hidden_bottom(&self, ctx: &egui::Context) -> f32 {
+        if !cfg!(windows) || !self.own_title_bar() {
+            return 0.0;
+        }
+        let fixed = ctx.input(|i| {
+            i.viewport().maximized.unwrap_or(false) || i.viewport().fullscreen.unwrap_or(false)
+        });
+        if fixed {
+            0.0
+        } else {
+            2.0 / ctx.pixels_per_point()
+        }
+    }
+
     /// Without the system's frame the window has no edges to grab, so the
     /// strip along the border takes that over, and a hairline marks where
     /// the window ends. The pointer is read directly rather than through a
@@ -499,10 +536,12 @@ impl Shell {
         }
         let p = theme::palette_of(ctx);
         let rect = ctx.content_rect();
+        let mut seen = rect;
+        seen.max.y -= self.hidden_bottom(ctx) / 2.0;
         let id = egui::Id::new("arca-window-chrome");
         ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, id))
             .rect_stroke(
-                rect.shrink(0.5),
+                seen,
                 0,
                 egui::Stroke::new(1.0, theme::alpha(p.border, 0.9)),
                 egui::StrokeKind::Inside,
@@ -734,6 +773,9 @@ impl Shell {
             layer,
         )
         .kind(egui::PopupKind::Menu)
+        .layout(egui::Layout::top_down_justified(egui::Align::Min))
+        .style(egui::containers::menu::menu_style)
+        .gap(0.0)
         .open_memory(None)
         .show(|ui| self.row_menu(ui, row.as_ref(), index));
     }
@@ -1370,6 +1412,11 @@ impl Shell {
                     self.controller.open_in_pane(&row.path);
                 }
             }
+            RowAction::OpenInNewTab => {
+                if let Some(row) = row.filter(|row| !row.up) {
+                    self.new_tab(Some(disk_path(&row.path)));
+                }
+            }
             RowAction::Pin => match row {
                 Some(row) if row.is_dir && !row.up => {
                     self.controller
@@ -1684,6 +1731,11 @@ impl Shell {
             self.keyboard_drove = false;
         }
         let events = ctx.input(|input| input.events.clone());
+        let events = if self.capturing.is_some() {
+            self.capture_keys(ctx, events)
+        } else {
+            events
+        };
         for event in events {
             match event {
                 egui::Event::Key {
@@ -1851,7 +1903,86 @@ impl Shell {
             && self.modal_kind().is_none()
     }
 
+    /// While a command in Settings waits for its keys, every key goes to it
+    /// and nothing else sees one: not the command it is bound to now, nor
+    /// the Esc that would close Settings.
+    fn capture_keys(&mut self, ctx: &egui::Context, events: Vec<egui::Event>) -> Vec<egui::Event> {
+        if !self.controller.state.show_settings {
+            self.capturing = None;
+            return events;
+        }
+        let keyish = |event: &egui::Event| {
+            matches!(
+                event,
+                egui::Event::Key { .. }
+                    | egui::Event::Text(_)
+                    | egui::Event::Copy
+                    | egui::Event::Cut
+                    | egui::Event::Paste(_)
+            )
+        };
+        ctx.input_mut(|input| input.events.retain(|event| !keyish(event)));
+        let mut rest = Vec::new();
+        for event in events {
+            match event {
+                egui::Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } => self.capture_key(key, modifiers),
+                event if keyish(&event) => {}
+                event => rest.push(event),
+            }
+        }
+        rest
+    }
+
+    fn capture_key(&mut self, key: egui::Key, modifiers: egui::Modifiers) {
+        let Some(index) = self.capturing else {
+            return;
+        };
+        let s = self.controller.s();
+        if key == egui::Key::Escape && modifiers.is_none() {
+            self.capturing = None;
+            return;
+        }
+        let chord = keymap::Chord::new(key, modifiers);
+        let label = chord.label(s);
+        match keymap::refusal(chord) {
+            Some(keymap::Refusal::AltGr) => {
+                self.key_notice = Some(s.keys_altgr.to_string());
+                return;
+            }
+            Some(keymap::Refusal::Reserved) => {
+                self.key_notice = Some(fill(s.keys_reserved, &[("keys", &label)]));
+                return;
+            }
+            None => {}
+        }
+        let loser = self.keymap.bind(index, chord);
+        self.capturing = None;
+        self.key_notice = loser.map(|loser| {
+            fill(
+                s.keys_moved,
+                &[
+                    ("keys", &label),
+                    ("command", keymap::COMMANDS[loser].label(s)),
+                ],
+            )
+        });
+        self.keys_changed();
+    }
+
+    fn keys_changed(&mut self) {
+        keymap::publish(&self.ctx, &self.keymap);
+        let overrides = self.keymap.overrides();
+        self.controller
+            .update_settings(|settings| settings.keys = overrides);
+    }
+
     fn key_down(&mut self, key: egui::Key, modifiers: egui::Modifiers) {
+        let chord = keymap::Chord::new(key, modifiers);
         if !modifiers.command && self.search_key(key, modifiers) {
             return;
         }
@@ -1863,7 +1994,8 @@ impl Shell {
             self.dialog = None;
             return;
         }
-        if modifiers.command && key == egui::Key::K && self.search.is_some() {
+        if self.search.is_some() && self.keymap.command_for(chord, false) == Some(Shortcut::Search)
+        {
             self.search = None;
             return;
         }
@@ -1878,15 +2010,6 @@ impl Shell {
                 return;
             }
         }
-        if modifiers.command && !modifiers.shift && key == egui::Key::F {
-            if self.panes_view() {
-                self.open_pane_filter(self.controller.state.browser.active);
-            } else {
-                self.filter_open = true;
-                self.focus_filter = true;
-            }
-            return;
-        }
         if modifiers.command && !typing {
             let step = match key {
                 egui::Key::Plus | egui::Key::Equals => Some(1.0),
@@ -1899,13 +2022,9 @@ impl Shell {
                 return;
             }
         }
-        if let Some(shortcut) = shortcut_for(
-            modifiers.command,
-            modifiers.shift,
-            modifiers.alt,
-            &name,
-            typing,
-        ) {
+        if let Some(shortcut) =
+            keymap::fixed_shortcut(chord, typing).or_else(|| self.keymap.command_for(chord, typing))
+        {
             self.shortcut(shortcut);
             return;
         }
@@ -1924,8 +2043,11 @@ impl Shell {
                     | Shortcut::Back
                     | Shortcut::Forward
                     | Shortcut::View
-                    | Shortcut::CloseWindow
+                    | Shortcut::CloseTab
                     | Shortcut::TogglePreview
+                    | Shortcut::Filter
+                    | Shortcut::ToggleFolders
+                    | Shortcut::FullScreen
             )
         {
             return;
@@ -1947,12 +2069,48 @@ impl Shell {
                     self.controller.dispatch(AppAction::Up);
                 }
             }
-            Shortcut::CloseWindow => self.ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            Shortcut::CloseTab => {
+                if self.controller.tab_count() < 2 {
+                    self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                } else {
+                    let tab = self.controller.active_tab();
+                    self.close_tab(tab);
+                }
+            }
+            Shortcut::NewTab => self.new_tab(None),
+            Shortcut::CycleTab(forward) => {
+                if self.controller.cycle_tab(forward) {
+                    self.tab_changed();
+                }
+            }
+            Shortcut::GoToTab(tab) => {
+                let last = self.controller.tab_count() - 1;
+                self.switch_tab(tab.min(last));
+            }
             Shortcut::TogglePreview => {
                 self.controller.update_settings(|settings| {
                     settings.preview_visible = !settings.preview_visible
                 });
             }
+            Shortcut::Filter => {
+                if self.panes_view() {
+                    self.open_pane_filter(self.controller.state.browser.active);
+                } else {
+                    self.filter_open = true;
+                    self.focus_filter = true;
+                }
+            }
+            Shortcut::ToggleFolders => self.controller.update_settings(layout::toggle_sidebar),
+            Shortcut::ToggleHidden => {
+                let hidden = self.controller.state.settings.show_hidden;
+                self.controller.dispatch(AppAction::SetShowHidden(!hidden));
+            }
+            Shortcut::FullScreen => {
+                let full = self.ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+                self.ctx
+                    .send_viewport_cmd(egui::ViewportCommand::Fullscreen(!full));
+            }
+            Shortcut::Settings => self.controller.state.show_settings = true,
             Shortcut::Back => self.controller.dispatch(AppAction::Back),
             Shortcut::Forward => self.controller.dispatch(AppAction::Forward),
             Shortcut::EditPath => self.start_path_edit(),
@@ -1999,13 +2157,9 @@ impl Shell {
             Shortcut::Undo if self.controller.state.undo.is_some() => self.controller.undo_last(),
             Shortcut::Rename => {
                 let rows = self.controller.visible_rows();
-                if let Some(row) = self
-                    .controller
-                    .state
-                    .active_pane()
-                    .cursor
-                    .and_then(|i| rows.get(i))
-                    .filter(|row| !row.up)
+                let cursor = self.controller.state.active_pane().cursor;
+                if let Some(row) =
+                    rename_target(&rows, cursor, |row| self.controller.is_checked(row))
                 {
                     let path = row.path.clone();
                     self.begin_rename(&path, false);
@@ -2203,6 +2357,10 @@ impl eframe::App for Shell {
         self.sync_window(&ctx);
         self.input(&ctx);
         self.width = ui.available_width();
+        icons::publish(
+            &ctx,
+            self.controller.state.settings.file_icons == crate::settings::FileIcons::System,
+        );
         self.cursor_row = None;
         let only_form = self.controller.state.one_shot && self.modal_kind() == Some(ModalKind::Add);
         if !only_form && self.controller.refresh_volumes() {
@@ -2383,4 +2541,51 @@ pub(crate) fn cursor_step(key: &str, current: Option<usize>, last: usize) -> Opt
 
 fn key_menu_id() -> egui::Id {
     egui::Id::new("arca-key-menu")
+}
+
+impl Shell {
+    /// Puts away what the window held for the list that was in front: a name
+    /// half typed, a filter row, a preview. The new tab's own filter comes
+    /// back with it.
+    fn tab_changed(&mut self) {
+        self.cancel_rename();
+        self.rename_value.clear();
+        self.focus_rename = false;
+        self.pane_filter = None;
+        self.filter_open = !self.controller.state.active_pane().filter.is_empty();
+        self.filter_value = self.controller.state.active_pane().filter.clone();
+        self.focus_filter = false;
+        self.search = None;
+        self.path_edit = None;
+        self.peek = None;
+        self.marquee = None;
+        self.texture = None;
+        self.preview_password.clear();
+        self.properties = None;
+        self.properties_job = None;
+        self.scroll_to_cursor = true;
+    }
+
+    pub(super) fn switch_tab(&mut self, tab: usize) {
+        if self.controller.switch_tab(tab) {
+            self.tab_changed();
+        }
+    }
+
+    pub(super) fn new_tab(&mut self, target: Option<PathBuf>) {
+        if self.controller.new_tab(target) {
+            self.tab_changed();
+        }
+    }
+
+    pub(super) fn close_tab(&mut self, tab: usize) {
+        if self.controller.tab_count() < 2 {
+            self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
+        let front = tab == self.controller.active_tab();
+        if self.controller.close_tab(tab) && front {
+            self.tab_changed();
+        }
+    }
 }
