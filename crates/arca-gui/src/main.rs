@@ -44,7 +44,7 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
     #[test]
     fn the_attribute_letters_hold_their_places() {
@@ -376,6 +376,40 @@ c76ecf12e8e05b8f4730fb9933450ea121fe1ce3699ab9b7d20b058f872815f4 *arca-setup-0.6
     // The path row is the one place the window can run out of width, and it did:
     // a deep folder pushed the trail out over the count at the other end.
     #[test]
+    fn every_part_of_one_set_is_extracted_once() {
+        let picked = |names: &[&str]| -> Vec<String> {
+            crate::model::one_per_set(names.iter().map(PathBuf::from).collect())
+                .iter()
+                .map(|p| p.to_string_lossy().into_owned())
+                .collect()
+        };
+        assert_eq!(
+            picked(&["t.part2.rar", "t.part1.rar", "t.part3.rar"]),
+            ["t.part2.rar"]
+        );
+        assert_eq!(
+            picked(&["t.zip.001", "t.zip.002", "T.ZIP.003"]),
+            ["t.zip.001"]
+        );
+        assert_eq!(picked(&["old.rar", "old.r00", "old.r01"]), ["old.rar"]);
+        assert_eq!(
+            picked(&[
+                "a.zip",
+                "b.zip",
+                "a.7z.001",
+                "a.7z.002",
+                "x.part1.rar",
+                "x.rar"
+            ]),
+            ["a.zip", "b.zip", "a.7z.001", "x.part1.rar", "x.rar"]
+        );
+        assert_eq!(
+            picked(&["d1/t.part1.rar", "d2/t.part2.rar"]),
+            ["d1/t.part1.rar", "d2/t.part2.rar"]
+        );
+    }
+
+    #[test]
     fn archive_stem_strips_what_it_should() {
         for (name, stem) in [
             ("game.zip", "game"),
@@ -394,6 +428,15 @@ c76ecf12e8e05b8f4730fb9933450ea121fe1ce3699ab9b7d20b058f872815f4 *arca-setup-0.6
             ("app-release.apk", "app-release"),
             ("pkg-1.0-py3-none-any.whl", "pkg-1.0-py3-none-any"),
             ("no-extension", "no-extension"),
+            ("backup.part1.rar", "backup"),
+            ("backup.part2.rar", "backup"),
+            ("backup.part07.RAR", "backup"),
+            ("old.rar", "old"),
+            ("old.r00", "old"),
+            ("old.s12", "old"),
+            ("backup.zip.001", "backup"),
+            ("backup.7z.002", "backup"),
+            ("backup.tar.gz.003", "backup"),
         ] {
             assert_eq!(archive_stem(Path::new(name)), stem, "{name}");
         }

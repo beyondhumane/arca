@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
 
+use super::naming::Naming;
+
 const MAX_VOLUMES: usize = super::create_limits::MAX_VOLUMES;
 const MAX_DIRECTORY_ENTRIES: usize = 100_000;
 const MAX_HEADERS: u64 = 100_000;
@@ -13,85 +15,6 @@ const MAX_HEADER_BYTES: u64 = 64 * 1024 * 1024;
 pub(super) struct Volumes {
     pub archives: Vec<Archive>,
     paths: Vec<PathBuf>,
-}
-
-enum Naming {
-    Numbered { stem: String, width: usize },
-    Legacy { stem: String },
-}
-
-impl Naming {
-    fn from_name(name: &str) -> Option<Self> {
-        let lower = name.to_ascii_lowercase();
-        if let Some(stem) = lower.strip_suffix(".rar") {
-            if let Some((prefix, digits)) = stem.rsplit_once(".part") {
-                if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
-                    return Some(Self::Numbered {
-                        stem: name[..prefix.len()].into(),
-                        width: digits.len(),
-                    });
-                }
-            }
-            return Some(Self::Legacy {
-                stem: name[..stem.len()].into(),
-            });
-        }
-        let (stem, ext) = lower.rsplit_once('.')?;
-        legacy_index(ext)?;
-        Some(Self::Legacy {
-            stem: name[..stem.len()].into(),
-        })
-    }
-
-    fn index(&self, name: &str) -> Option<usize> {
-        let lower = name.to_ascii_lowercase();
-        match self {
-            Self::Numbered { stem, .. } => {
-                let (prefix, digits) = lower.strip_suffix(".rar")?.rsplit_once(".part")?;
-                if !prefix.eq_ignore_ascii_case(stem)
-                    || digits.is_empty()
-                    || !digits.bytes().all(|b| b.is_ascii_digit())
-                {
-                    return None;
-                }
-                Some(digits.parse().unwrap_or(usize::MAX))
-            }
-            Self::Legacy { stem } => {
-                let (prefix, ext) = lower.rsplit_once('.')?;
-                if !prefix.eq_ignore_ascii_case(stem) {
-                    return None;
-                }
-                if ext == "rar" {
-                    Some(1)
-                } else {
-                    legacy_index(ext)
-                }
-            }
-        }
-    }
-
-    fn name(&self, index: usize) -> String {
-        match self {
-            Self::Numbered { stem, width } => format!("{stem}.part{index:0width$}.rar"),
-            Self::Legacy { stem } if index == 1 => format!("{stem}.rar"),
-            Self::Legacy { stem } => {
-                let n = index - 2;
-                format!("{stem}.{}{:02}", (b'r' + (n / 100) as u8) as char, n % 100)
-            }
-        }
-    }
-}
-
-fn legacy_index(ext: &str) -> Option<usize> {
-    let bytes = ext.as_bytes();
-    if bytes.len() == 3
-        && (b'r'..=b'z').contains(&bytes[0])
-        && bytes[1..].iter().all(u8::is_ascii_digit)
-    {
-        Some(2 + usize::from(bytes[0] - b'r') * 100 + ext[1..].parse::<usize>().ok()?)
-    } else {
-        None
-    }
 }
 
 fn check(token: &ReadCancellation) -> Result<()> {

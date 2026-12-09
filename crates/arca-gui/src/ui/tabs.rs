@@ -14,7 +14,8 @@ pub(crate) fn tab_width(room: f32, count: usize) -> f32 {
     if count == 0 {
         return TAB_MOST;
     }
-    (room / count as f32).clamp(TAB_LEAST, TAB_MOST)
+    let gaps = TAB_GAP * (count - 1) as f32;
+    ((room - gaps) / count as f32).clamp(TAB_LEAST, TAB_MOST)
 }
 
 /// The slot a tab dragged to `x` lands in.
@@ -70,10 +71,14 @@ impl Shell {
         region(ui, egui::accesskit::Role::TabList, s.tabs_region);
         ui.spacing_mut().item_spacing.x = 2.0;
         let room = ui.available_width() - 36.0;
-        let width = tab_width(room, count);
+        let width = eased_width(&ctx, tab_width(room, count), count);
         let grow = tab_growth(&ctx, &labels);
         let widths: Vec<f32> = grow.iter().map(|grown| width * grown).collect();
         let total = widths.iter().sum::<f32>() + TAB_GAP * count.saturating_sub(1) as f32;
+        let reach_id = egui::Id::new("arca-tab-reach");
+        let reached = ctx
+            .data(|data| data.get_temp::<f32>(reach_id))
+            .unwrap_or(0.0);
         let drag_id = egui::Id::new("arca-tab-drag");
         let carried = ctx
             .data(|data| data.get_temp::<(u64, f32)>(drag_id))
@@ -92,8 +97,10 @@ impl Shell {
             .max_width(room)
             .scroll_source(egui::scroll_area::ScrollSource::MOUSE_WHEEL)
             .show(ui, |ui| {
-                let (strip, _) =
-                    ui.allocate_exact_size(egui::vec2(total, TAB_HEIGHT), Sense::hover());
+                let (strip, _) = ui.allocate_exact_size(
+                    egui::vec2(total.max(reached), TAB_HEIGHT),
+                    Sense::hover(),
+                );
                 let target = carried.zip(pointer).map(|((from, grab), x)| {
                     let middle = x - grab + width / 2.0;
                     let to = tab_slot(middle, strip.left(), width + TAB_GAP, count);
@@ -121,6 +128,11 @@ impl Shell {
                     );
                     x += widths[index] + TAB_GAP;
                 }
+                let reach = rects
+                    .iter()
+                    .map(|rect| rect.right() - strip.left())
+                    .fold(0.0, f32::max);
+                ctx.data_mut(|data| data.insert_temp(reach_id, reach));
                 let mut drawn: Vec<usize> = (0..count).collect();
                 if let Some((from, _, _)) = target {
                     drawn.retain(|index| *index != from);
@@ -180,6 +192,25 @@ impl Shell {
             None => {}
         }
     }
+}
+
+/// The width tabs are drawn at. It follows the window at once, but for a
+/// moment after a tab opens or closes it eases to the new width, so the tabs
+/// that slide into place are not all resized under them in a single frame.
+fn eased_width(ctx: &egui::Context, width: f32, count: usize) -> f32 {
+    let id = egui::Id::new("arca-tab-count");
+    let now = ctx.input(|input| input.time);
+    let (seen, since) = ctx
+        .data(|data| data.get_temp::<(usize, f64)>(id))
+        .unwrap_or((count, f64::NEG_INFINITY));
+    let since = if seen == count { since } else { now };
+    ctx.data_mut(|data| data.insert_temp(id, (count, since)));
+    let easing = if now - since < f64::from(TAB_SLIDE) {
+        TAB_SLIDE
+    } else {
+        0.0
+    };
+    ctx.animate_value_with_time(egui::Id::new("arca-tab-width"), width, easing)
 }
 
 /// How far each tab has grown in since it was opened, from 0 to 1. The tabs

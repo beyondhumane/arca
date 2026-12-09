@@ -429,6 +429,7 @@ pub(crate) fn run_job_blocking(
             dest,
             password,
         } => {
+            let archives = crate::model::one_per_set(archives);
             if archives.is_empty() {
                 return Err(s.nothing_to_do.to_string());
             }

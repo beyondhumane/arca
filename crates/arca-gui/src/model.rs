@@ -2,7 +2,7 @@
 
 use crate::i18n::Strings;
 use crate::tree::Row;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ThemePreference {
@@ -122,7 +122,33 @@ pub(crate) fn archive_stem(p: &Path) -> String {
         .file_name()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_default();
+    if let Some(stem) = arca_rar::set_stem(&name) {
+        return stem.to_string();
+    }
     Format::split_name(&name).map_or_else(|| name.clone(), |(stem, _)| stem.to_string())
+}
+
+/// The first part of the set `p` belongs to, `p` itself for an archive in
+/// one piece. Names are compared without regard to ASCII case, as the RAR
+/// reader matches volumes.
+fn set_of(p: &Path) -> String {
+    let first = if arca_core::volumes::is_part(p) {
+        arca_core::volumes::part_path(&arca_core::volumes::whole_name(p), 1)
+    } else {
+        arca_rar::first_volume_name(p).unwrap_or_else(|| p.to_path_buf())
+    };
+    first.to_string_lossy().to_ascii_lowercase()
+}
+
+/// `archives` with one file per set: selecting every part of a split or
+/// multivolume archive means that archive once, not once per part. The first
+/// part chosen stands for its set.
+pub(crate) fn one_per_set(archives: Vec<PathBuf>) -> Vec<PathBuf> {
+    let mut seen = std::collections::HashSet::new();
+    archives
+        .into_iter()
+        .filter(|a| seen.insert(set_of(a)))
+        .collect()
 }
 
 #[derive(PartialEq, Eq, Clone, Copy)]

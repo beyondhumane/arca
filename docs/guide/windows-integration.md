@@ -22,8 +22,10 @@ On Windows, Arca plugs into File Explorer so you can open and extract archives w
 
 Both target Windows 11. They offer **Open with Arca**, **Extract here** and
 **Extract to "name\"** for every format Arca reads, ZIP containers such as
-`.jar` or `.epub` and RAR volumes such as `.r00` included, and name the
-folder exactly as the window will. **Add to archive…** works on any selection.
+`.jar` or `.epub`, RAR volumes such as `.part2.rar` or `.r00` and split parts
+such as `.zip.001` included, and name the folder exactly as the window will:
+`backup` for every part of `backup.part1.rar`, as WinRAR does. Selecting every
+part of a set extracts it once. **Add to archive…** works on any selection.
 
 ## Progress, not silence
 

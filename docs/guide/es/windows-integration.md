@@ -22,9 +22,11 @@ En Windows, Arca se integra con el Explorador de archivos para que puedas abrir 
 
 Ambas se destinan a Windows 11. Ofrecen **Abrir con Arca**, **Extraer aquí** y
 **Extraer en "nombre\"** para todos los formatos que Arca lee, incluidos los
-contenedores ZIP como `.jar` o `.epub` y los volúmenes RAR como `.r00`, y
-nombran la carpeta exactamente como lo hará la ventana. **Añadir al archivo…**
-funciona con cualquier selección.
+contenedores ZIP como `.jar` o `.epub`, los volúmenes RAR como `.part2.rar` o
+`.r00` y las partes como `.zip.001`, y nombran la carpeta exactamente como lo
+hará la ventana: `backup` para cualquier parte de `backup.part1.rar`, como hace
+WinRAR. Si seleccionas todas las partes de un conjunto, se extrae una sola vez.
+**Añadir al archivo…** funciona con cualquier selección.
 
 ## Progreso, no silencio
 
