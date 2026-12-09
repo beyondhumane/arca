@@ -905,7 +905,14 @@ fn tabs_are_moved_through_the_way_a_browser_and_the_explorer_do() {
 fn tabs_share_the_strip_and_scroll_once_they_would_get_too_narrow() {
     use super::tabs::{tab_slot, tab_width};
     assert_eq!(tab_width(1000.0, 2), 220.0);
-    assert_eq!(tab_width(600.0, 4), 150.0);
+    assert_eq!(tab_width(600.0, 4), 148.5);
+    for count in 1..=5 {
+        let width = tab_width(600.0, count);
+        assert!(
+            width * count as f32 + 2.0 * (count - 1) as f32 <= 600.0,
+            "{count}"
+        );
+    }
     assert_eq!(tab_width(600.0, 20), 110.0);
     assert_eq!(tab_slot(5.0, 0.0, 100.0, 3), 0);
     assert_eq!(tab_slot(150.0, 0.0, 100.0, 3), 1);
@@ -1313,6 +1320,70 @@ fn closing_a_tab_in_the_middle_of_a_drag_leaves_the_others_in_order() {
         };
         assert_eq!(after, expected, "closed tab {closed}");
         assert!(shell.controller.active_tab() < after.len());
+    }
+}
+
+#[test]
+fn closing_the_middle_tab_never_slides_the_next_one_under_the_new_tab_button() {
+    for window in [800.0, 420.0] {
+        let ctx = egui::Context::default();
+        let mut shell = Shell::new(&ctx, crate::Startup::Browse(None));
+        shell.controller =
+            crate::controller::AppController::new(crate::settings::Settings::default());
+        assert!(shell.controller.new_tab(None));
+        assert!(shell.controller.new_tab(None));
+        let last = shell.controller.tab_labels()[2].id;
+        let frame = |shell: &mut Shell, step: u32| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(window, 400.0),
+                )),
+                time: Some(f64::from(step) / 60.0),
+                ..Default::default()
+            };
+            let mut row = egui::Rect::NOTHING;
+            ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::NONE)
+                    .show(ui, |ui| {
+                        row = ui.horizontal(|ui| shell.tab_strip(ui)).response.rect;
+                    });
+            })
+            .textures_delta
+            .clear();
+            let tab = ctx
+                .read_response(egui::Id::new(("arca-tab", last)))
+                .expect("the last tab is drawn")
+                .rect;
+            (row, tab)
+        };
+        let mut settled = (egui::Rect::NOTHING, egui::Rect::NOTHING);
+        for step in 0..30 {
+            settled = frame(&mut shell, step);
+        }
+        let button = settled.0.right() - settled.1.right();
+        assert!(
+            button > 10.0,
+            "{window}: room for the + button, got {button}"
+        );
+        shell.close_tab(1);
+        let mut previous_width = settled.1.width();
+        for step in 30..70 {
+            let (row, tab) = frame(&mut shell, step);
+            assert!(
+                tab.right() <= row.right() - button + 0.5,
+                "{window}, frame {step}: tab ends at {} but + starts at {}",
+                tab.right(),
+                row.right() - button
+            );
+            assert!(
+                (tab.width() - previous_width).abs() < 0.5 * previous_width,
+                "{window}, frame {step}: width jumped from {previous_width} to {}",
+                tab.width()
+            );
+            previous_width = tab.width();
+        }
     }
 }
 
