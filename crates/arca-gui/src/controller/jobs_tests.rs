@@ -1112,3 +1112,73 @@ fn a_cut_only_takes_entries_out_when_the_paste_and_nothing_else_took_the_copies(
         assert_eq!(after < before, taken, "{case}: {before} -> {after}");
     }
 }
+
+// Ctrl+X, then a paste the way the Explorer does it: the files on the
+// clipboard are moved out of the folder Arca put them in.
+#[cfg(windows)]
+#[test]
+#[ignore = "takes over the system clipboard"]
+fn a_cut_pasted_by_the_explorer_lands_whole_and_leaves_the_archive() {
+    let room = Room::new();
+    let dest = room.path("dest");
+    fs::create_dir_all(&dest).unwrap();
+    let paste = || {
+        let (paths, cut) = crate::clipboard::taken();
+        for path in &paths {
+            fs::rename(path, dest.join(path.file_name().unwrap())).unwrap();
+        }
+        cut
+    };
+
+    let source = room.path("source");
+    fs::create_dir_all(&source).unwrap();
+    fs::write(source.join("a.txt"), b"first").unwrap();
+    fs::write(source.join("b.txt"), b"second").unwrap();
+    let archive = room.path("cut.zip");
+    crate::archive_ops::compress(
+        &archive,
+        std::slice::from_ref(&source),
+        crate::Format::Zip,
+        Codec::Deflate,
+        Level::NORMAL,
+        &|_, _, _| true,
+        (None, false),
+    )
+    .unwrap();
+    let mut app = AppController::new(Settings::default());
+    app.open_with_password(archive.clone(), None);
+    settle(&mut app);
+    let picked = position(&app, "source/a.txt");
+    tick(&mut app, &[picked]);
+    app.copy_to_clipboard(true);
+    settle(&mut app);
+    assert!(app.state.cut_pending.is_some(), "{}", app.state.notice);
+    assert!(paste());
+    app.cut_landed();
+    settle(&mut app);
+    assert_eq!(fs::read(dest.join("a.txt")).unwrap(), b"first");
+    let names: Vec<_> = app.state.entries.iter().map(|e| e.name.clone()).collect();
+    assert!(!names.contains(&"source/a.txt".to_string()), "{names:?}");
+    assert!(names.contains(&"source/b.txt".to_string()), "{names:?}");
+
+    let dup = room.path("dup.zip");
+    let mut w = arca_zip::ZipWriter::new(fs::File::create(&dup).unwrap());
+    for data in [&b"one"[..], b"two"] {
+        w.add("dup.txt", data, Codec::Store, Level::STORE, None)
+            .unwrap();
+    }
+    w.finish().unwrap();
+    app.open_with_password(dup.clone(), None);
+    settle(&mut app);
+    tick(&mut app, &[0]);
+    app.copy_to_clipboard(true);
+    settle(&mut app);
+    assert!(app.state.cut_pending.is_none());
+    let s = crate::i18n::strings(crate::i18n::Lang::En);
+    assert_eq!(app.state.notice, s.cut_kept_as_copy);
+    assert!(!paste(), "a cut that is kept a copy asks the shell to copy");
+    app.cut_landed();
+    settle(&mut app);
+    assert_eq!(app.state.entries.len(), 2);
+    crate::clipboard::clear();
+}
