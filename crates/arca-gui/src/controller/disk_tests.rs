@@ -609,8 +609,13 @@ fn replacing_a_folder_with_itself_leaves_it_alone() {
         let before = std::fs::read_dir(room.path("nested")).unwrap().count();
         let picked = [(room.path("nested"), "nested".to_string())];
         assert_eq!(carry_with(&picked, &room.0, copy, Answer::Replace), Ok(0));
-        let spelled = room.0.join("NESTED").join("..");
+        let spelled = room.path("nested").join("..");
         assert_eq!(carry_with(&picked, &spelled, copy, Answer::Replace), Ok(0));
+        let shouted = room.0.join("NESTED");
+        if shouted.exists() {
+            let spelled = shouted.join("..");
+            assert_eq!(carry_with(&picked, &spelled, copy, Answer::Replace), Ok(0));
+        }
         let inside = [(room.path("nested"), "nested".to_string())];
         assert_eq!(
             carry_with(&inside, &room.path("nested/deeper"), copy, Answer::Replace),
