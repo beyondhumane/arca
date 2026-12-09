@@ -446,6 +446,8 @@ fn a_cut_that_has_not_been_pasted_can_be_taken_back() {
         archive: PathBuf::from("/tmp/cut.zip"),
         paths: vec![PathBuf::from(format!("/tmp/clip/{name}"))],
         names: vec![name.into()],
+        witness: PathBuf::from("/tmp/clip.cut"),
+        seen: None,
     };
     app.state.cut_names.insert("a.txt".into());
     app.state.cut_pending = Some(cut("a.txt"));
@@ -474,6 +476,8 @@ fn only_the_copy_that_staged_a_cut_can_arm_it() {
         archive: PathBuf::from("/tmp/cut.zip"),
         paths: vec![PathBuf::from("/tmp/clip/a.txt")],
         names: vec!["a.txt".into()],
+        witness: PathBuf::from("/tmp/clip.cut"),
+        seen: None,
     };
     let (older, release, started) = gate();
     let older = app.enqueue(Task::new("Cut", "old", older));
@@ -511,6 +515,8 @@ fn a_cut_that_never_reached_the_clipboard_stops_fading_its_rows() {
             archive: PathBuf::from("/tmp/cut.zip"),
             paths: vec![PathBuf::from("/tmp/clip/a.txt")],
             names: vec!["a.txt".into()],
+            witness: PathBuf::from("/tmp/clip.cut"),
+            seen: None,
         },
     ));
     settle(&mut app);
@@ -531,6 +537,8 @@ fn taking_back_a_cut_still_being_prepared_stops_it() {
             archive: PathBuf::from("/tmp/cut.zip"),
             paths: vec![PathBuf::from("/tmp/clip/a.txt")],
             names: vec!["a.txt".into()],
+            witness: PathBuf::from("/tmp/clip.cut"),
+            seen: None,
         },
     ));
     assert!(app.cancel_cut().is_some());
@@ -549,6 +557,8 @@ fn leaving_for_the_disk_forgets_a_cut_out_of_the_archive() {
         archive: PathBuf::from("/tmp/cut.zip"),
         paths: vec![PathBuf::from("/tmp/clip/a.txt")],
         names: vec!["a.txt".into()],
+        witness: PathBuf::from("/tmp/clip.cut"),
+        seen: None,
     });
     app.browse_disk(&room.0);
     assert!(app.state.cut_pending.is_none());
@@ -929,4 +939,176 @@ fn stopping_a_task_that_waits_on_a_question_lets_it_go() {
     );
     settle(&mut app);
     assert_eq!(status(&app, asking), TaskStatus::Stopped);
+}
+
+fn tick(app: &mut AppController, picked: &[usize]) {
+    let count = app.state.entries.len();
+    app.state.active_pane_mut().checked = (0..count).map(|i| picked.contains(&i)).collect();
+}
+
+fn position(app: &AppController, name: &str) -> usize {
+    app.state
+        .entries
+        .iter()
+        .position(|entry| entry.name == name)
+        .unwrap()
+}
+
+#[test]
+fn a_cut_is_not_armed_when_taking_out_by_name_would_take_more_than_lands() {
+    let room = Room::new();
+    let archive = room.path("names.zip");
+    let mut w = arca_zip::ZipWriter::new(fs::File::create(&archive).unwrap());
+    for (name, data) in [
+        ("dup.txt", &b"first"[..]),
+        ("dup.txt", b"second"),
+        ("Case.txt", b"upper"),
+        ("case.txt", b"lower"),
+        ("x:y.txt", b"colon"),
+        ("x_y.txt", b"underscore"),
+        ("alone.txt", b"alone"),
+    ] {
+        w.add(name, data, Codec::Store, Level::STORE, None).unwrap();
+    }
+    w.finish().unwrap();
+    let mut app = AppController::new(Settings::default());
+    app.open_with_password(archive, None);
+    settle(&mut app);
+    let dir = room.path("clip");
+    let at = |app: &AppController, name| position(app, name);
+
+    let alone = at(&app, "alone.txt");
+    tick(&mut app, &[alone]);
+    assert!(app.cut_lands_whole(&dir));
+
+    let dup = at(&app, "dup.txt");
+    tick(&mut app, &[dup]);
+    assert!(!app.cut_lands_whole(&dir), "the other dup.txt would go too");
+
+    let cases = [at(&app, "Case.txt"), at(&app, "case.txt")];
+    tick(&mut app, &cases);
+    assert_eq!(
+        app.cut_lands_whole(&dir),
+        cfg!(not(any(windows, target_os = "macos")))
+    );
+    tick(&mut app, &cases[..1]);
+    assert!(app.cut_lands_whole(&dir));
+
+    let colons = [at(&app, "x:y.txt"), at(&app, "x_y.txt")];
+    tick(&mut app, &colons);
+    assert_eq!(app.cut_lands_whole(&dir), cfg!(not(windows)));
+}
+
+fn tar_header(name: &str, kind: u8, size: usize, link: &str) -> Vec<u8> {
+    let mut h = vec![0u8; 512];
+    h[..name.len()].copy_from_slice(name.as_bytes());
+    h[100..107].copy_from_slice(b"0000644");
+    h[108..115].copy_from_slice(b"0000000");
+    h[116..123].copy_from_slice(b"0000000");
+    h[124..135].copy_from_slice(format!("{size:011o}").as_bytes());
+    h[136..147].copy_from_slice(b"00000000000");
+    h[156] = kind;
+    h[157..157 + link.len()].copy_from_slice(link.as_bytes());
+    h[257..263].copy_from_slice(b"ustar\0");
+    h[263..265].copy_from_slice(b"00");
+    h[148..156].fill(b' ');
+    let sum: u32 = h.iter().map(|&b| u32::from(b)).sum();
+    h[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+    h
+}
+
+#[test]
+fn a_cut_of_a_link_stays_a_copy_because_it_never_lands_as_a_file() {
+    let room = Room::new();
+    let archive = room.path("links.tar");
+    let mut tar = tar_header("a.txt", b'0', 5, "");
+    tar.extend(b"hello");
+    tar.resize(1024, 0);
+    tar.extend(tar_header("link.txt", b'2', 0, "a.txt"));
+    tar.resize(tar.len() + 1024, 0);
+    fs::write(&archive, tar).unwrap();
+    let mut app = AppController::new(Settings::default());
+    app.open_with_password(archive.clone(), None);
+    settle(&mut app);
+    for (name, whole) in [("a.txt", true), ("link.txt", false)] {
+        let dir = room.path(&format!("clip-{whole}"));
+        let picked = position(&app, name);
+        tick(&mut app, &[picked]);
+        assert!(app.cut_lands_whole(&dir));
+        let wanted = app.state.active_pane().checked.clone();
+        let _ = extract(
+            &archive,
+            &dir,
+            &wanted,
+            &|_, _, _| true,
+            &|_| Answer::Replace,
+            None,
+        );
+        assert_eq!(
+            super::landed_whole(&app.picked_files(&dir)),
+            whole,
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_cut_only_takes_entries_out_when_the_paste_and_nothing_else_took_the_copies() {
+    let room = Room::new();
+    let source = room.path("source");
+    fs::create_dir_all(&source).unwrap();
+    fs::write(source.join("a.txt"), b"first").unwrap();
+    fs::write(source.join("b.txt"), b"second").unwrap();
+    let make = |name: &str| {
+        let archive = room.path(name);
+        crate::archive_ops::compress(
+            &archive,
+            std::slice::from_ref(&source),
+            crate::Format::Zip,
+            Codec::Deflate,
+            Level::NORMAL,
+            &|_, _, _| true,
+            (None, false),
+        )
+        .unwrap();
+        archive
+    };
+    // The witness swept away with the copies, the archive changed since,
+    // and a real paste.
+    for (case, witnessed, changed, taken) in [
+        ("swept", false, false, false),
+        ("changed", true, true, false),
+        ("pasted", true, false, true),
+    ] {
+        let archive = make(&format!("{case}.zip"));
+        let mut app = AppController::new(Settings::default());
+        app.open_with_password(archive.clone(), None);
+        settle(&mut app);
+        let before = app.state.entries.len();
+        let name = app.state.entries[position(&app, "source/a.txt")]
+            .name
+            .clone();
+        let witness = room.path(&format!("{case}.cut"));
+        if witnessed {
+            super::leave_witness(&witness).unwrap();
+        }
+        let seen = super::archive_seen(&archive);
+        if changed {
+            let mut file = fs::OpenOptions::new().append(true).open(&archive).unwrap();
+            std::io::Write::write_all(&mut file, b"x").unwrap();
+        }
+        app.state.cut_names.insert(name.clone());
+        app.state.cut_pending = Some(Cut {
+            archive: archive.clone(),
+            paths: vec![room.path(&format!("{case}-gone/a.txt"))],
+            names: vec![name],
+            witness,
+            seen,
+        });
+        app.cut_landed();
+        settle(&mut app);
+        assert!(app.state.cut_pending.is_none(), "{case}");
+        let after = app.state.entries.len();
+        assert_eq!(after < before, taken, "{case}: {before} -> {after}");
+    }
 }

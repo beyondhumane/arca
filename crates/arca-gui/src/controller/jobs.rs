@@ -401,6 +401,9 @@ impl AppController {
                     }
                     Message::CutReady => cut_ready.push(task.id),
                     Message::Done(text) => {
+                        if !cut_ready.contains(&task.id) {
+                            cut_failed.push(task.id);
+                        }
                         task.status = TaskStatus::Done;
                         task.result = text.clone();
                         self.state.notice = text;
