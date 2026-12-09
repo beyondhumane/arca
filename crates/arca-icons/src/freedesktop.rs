@@ -479,9 +479,14 @@ mod tests {
 
     impl Fixture {
         fn new() -> Fixture {
+            // The clock alone is not unique: tests run in parallel, and on
+            // macOS two of them starting in the same microsecond shared a
+            // folder that the first to finish then deleted under the other.
+            static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
             let unique = format!(
-                "arca-icons-{}-{}",
+                "arca-icons-{}-{}-{}",
                 std::process::id(),
+                NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
                 std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map(|d| d.as_nanos())
