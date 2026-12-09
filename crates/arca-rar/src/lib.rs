@@ -6,6 +6,7 @@ use arca_core::{Entry, Error, Level, Result};
 use std::path::{Path, PathBuf};
 
 mod memory;
+mod naming;
 #[cfg(feature = "rar")]
 mod reader;
 #[cfg(feature = "rar")]
@@ -16,6 +17,7 @@ mod volumes;
 mod writer;
 
 pub use memory::{pack_in_memory, MemoryArchive};
+pub use naming::{first_volume_name, set_stem};
 
 /// Ceilings enforced by [`create_rar`], chosen to match what the reader
 /// accepts so every archive Arca writes is one Arca can open again.
