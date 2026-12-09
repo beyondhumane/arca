@@ -422,11 +422,26 @@ fn powershell(script: &str) -> Res<()> {
     wait_for(powershell_command(script), POWERSHELL_TIMEOUT)
 }
 
+/// A package signed with a certificate the machine trusts works for everyone;
+/// the loose manifest only with Developer Mode on. Whatever was registered
+/// before goes first: the two have different publishers, so both would stay
+/// and the menu would show Arca twice.
 pub fn register_modern_menu(dir: &Path) -> Res<()> {
+    let _ = unregister_modern_menu();
+    let location = quote_ps(&dir.display().to_string());
+    let signed = dir.join(super::SIGNED_PACKAGE);
+    if signed.is_file() {
+        let script = format!(
+            "Add-AppxPackage -Path {} -ExternalLocation {location} -ErrorAction Stop",
+            quote_ps(&signed.display().to_string()),
+        );
+        if powershell(&script).is_ok() {
+            return Ok(());
+        }
+    }
     let script = format!(
-        "Add-AppxPackage -Register {} -ExternalLocation {} -ErrorAction Stop",
+        "Add-AppxPackage -Register {} -ExternalLocation {location} -ErrorAction Stop",
         quote_ps(&dir.join(MANIFEST).display().to_string()),
-        quote_ps(&dir.display().to_string()),
     );
     powershell(&script).map_err(ctx("registering the modern context menu"))
 }

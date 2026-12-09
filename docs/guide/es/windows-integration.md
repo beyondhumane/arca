@@ -32,7 +32,7 @@ Hacer clic derecho en un archivo comprimido abre la ventana de Arca con una barr
 
 ## Instalador
 
-El instalador se genera con Inno Setup desde `windows/arca.iss`. Descarga `arca-setup-<version>-x86_64.exe` desde la [última versión](https://github.com/beyondhumane/arca/releases/latest), o lee [windows/README.md](https://github.com/beyondhumane/arca/tree/main/windows) para compilarlo tú mismo.
+El instalador es el propio de Arca, `arca-setup`, y lo genera `windows/build-setup.ps1`. Actualiza en su sitio una instalación hecha con el instalador anterior de Inno Setup. Descarga `arca-setup-<version>-x86_64.exe` desde la [última versión](https://github.com/beyondhumane/arca/releases/latest), o lee [windows/README.md](https://github.com/beyondhumane/arca/tree/main/windows) para compilarlo tú mismo.
 
 ### Asociaciones de archivos
 
@@ -54,15 +54,13 @@ un fichero `.xz`; Arca lee el nombre completo y lo abre como TAR.XZ.
 
 Arca nunca se hace predeterminada por su cuenta: se registra junto a lo que ya
 abre esos ficheros, y eres tú quien la elige en **Abrir con** o en
-Configuración. El instalador nuevo, `arca-setup`, hace una excepción: toma
+Configuración. El instalador hace una excepción: toma
 `.zip` para tu cuenta de usuario, para que aparezca **Nuevo > Archivo ZIP de
 Arca** en el Explorador, y se lo devuelve a quien lo tuviera antes al
 desinstalar Arca.
 
 Las imágenes de disco vienen desactivadas, porque el Explorador ya las monta.
-Marca la casilla de las imágenes de disco (.iso) en el instalador de Inno Setup,
-abre con `--iso` el instalador nuevo que genera `windows/build-setup.ps1` o,
-en la instalación de desarrollo, ejecuta `windows\install.ps1 -Iso`. Si vuelves
+Abre el instalador con `--iso` o, en la instalación de desarrollo, ejecuta `windows\install.ps1 -Iso`. Si vuelves
 a instalar sin ellas, se retira el registro de las imágenes de disco que hizo
 una instalación anterior.
 

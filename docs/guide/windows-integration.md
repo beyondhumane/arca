@@ -31,7 +31,7 @@ Right-clicking an archive opens the Arca window with a progress bar rather than 
 
 ## Installer
 
-The installer is produced with Inno Setup from `windows/arca.iss`. Download `arca-setup-<version>-x86_64.exe` from the [latest release](https://github.com/beyondhumane/arca/releases/latest), or read [windows/README.md](https://github.com/beyondhumane/arca/tree/main/windows) for building it yourself.
+The installer is Arca’s own, `arca-setup`, built by `windows/build-setup.ps1`. It updates an installation made by the earlier Inno Setup installer in place. Download `arca-setup-<version>-x86_64.exe` from the [latest release](https://github.com/beyondhumane/arca/releases/latest), or read [windows/README.md](https://github.com/beyondhumane/arca/tree/main/windows) for building it yourself.
 
 ### File associations
 
@@ -52,14 +52,13 @@ Windows matches on the last extension, so `backup.tar.xz` is an `.xz` file to
 it; Arca still reads the whole name and opens it as TAR.XZ.
 
 Arca never makes itself the default: it registers next to whatever already
-opens those files, and you choose it in **Open with** or in Settings. The new
-installer, `arca-setup`, makes one exception: it takes `.zip` for your user
+opens those files, and you choose it in **Open with** or in Settings. The installer
+makes one exception: it takes `.zip` for your user
 account so that **New > Arca ZIP archive** appears in Explorer, and hands it
 back to whatever had it before when Arca is uninstalled.
 
-Disc images are off by default, because Explorer mounts them itself. Tick
-**Disc images (.iso) too** in the Inno Setup installer, start the new
-installer built by `windows/build-setup.ps1` with `--iso`, or run
+Disc images are off by default, because Explorer mounts them itself. Start the
+installer with `--iso`, or run
 `windows\install.ps1 -Iso` for the development install. Installing again
 without them takes back the disc images an earlier install registered.
 

@@ -10,21 +10,30 @@ mod uninstall;
 
 use std::path::{Path, PathBuf};
 
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// The release's number, which the workflow passes in: a preview goes out one
+/// patch ahead of Cargo.toml, and the Windows 11 package needs it numeric.
+pub const VERSION: &str = match option_env!("ARCA_SETUP_VERSION") {
+    Some(version) => version,
+    None => env!("CARGO_PKG_VERSION"),
+};
 pub const SHELL_DLL: &str = "arca_shell.dll";
 pub const GUI_EXE: &str = "arca-gui.exe";
 pub const UNINSTALLER: &str = "unins000.exe";
 pub const MANIFEST: &str = "AppxManifest.xml";
 pub const INNO_LEFTOVERS: [&str; 2] = ["unins000.dat", "unins000.msg"];
 
-pub const KNOWN_FILES: [&str; 10] = [
+pub const SIGNED_PACKAGE: &str = "arca-shell.msix";
+
+pub const KNOWN_FILES: [&str; 12] = [
     "arca.exe",
     "arca-gui.exe",
     "arca-sfx.exe",
     "arca_shell.dll",
     "AppxManifest.xml",
+    SIGNED_PACKAGE,
     "LICENSE",
     "README.md",
+    "RAR-NOTICES.txt",
     "Assets/Square150x150Logo.png",
     "Assets/Square44x44Logo.png",
     "Assets/StoreLogo.png",
@@ -319,12 +328,13 @@ mod tests {
     fn every_file_the_installer_packs_is_one_it_removes() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let script = std::fs::read_to_string(root.join("windows/build-setup.ps1")).unwrap();
-        let marker = "\"create\", $Payload,";
+        let marker = "$Files = @(";
         let line = script
             .lines()
             .find_map(|line| line.split_once(marker).map(|(_, names)| names))
-            .expect("build-setup.ps1 packs the payload with arca create");
-        let mut packed = std::collections::BTreeSet::new();
+            .expect("build-setup.ps1 lists what it packs in $Files");
+        assert!(script.contains(&format!("$Files += \"{SIGNED_PACKAGE}\"")));
+        let mut packed = std::collections::BTreeSet::from([SIGNED_PACKAGE.to_string()]);
         for name in line.split('"').skip(1).step_by(2) {
             if name == "Assets" {
                 for entry in std::fs::read_dir(root.join("windows/assets")).unwrap() {
