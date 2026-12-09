@@ -4,7 +4,7 @@
 //! file system is not one of those is listed as one raw file. No writing
 //! API is exposed.
 
-use arca_core::extraction::{self, Destination, Refused};
+use arca_core::extraction::{Destination, Refused};
 use arca_core::{Entry, Error, Format, Result};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -27,15 +27,8 @@ use fs::{Kind, Member, Run};
 const BUF: usize = 256 * 1024;
 const PREVIEW_LIMIT: u64 = 64 * 1024 * 1024;
 
-pub type Progress<'a> = dyn Fn(usize, usize, &str) -> bool + Sync + 'a;
-
-#[derive(Clone, Copy, Debug)]
-pub enum Conflict {
-    Overwrite,
-    Skip,
-    Rename,
-    Cancel,
-}
+pub use arca_core::extraction::Conflict;
+pub use arca_core::Progress;
 
 /// What a link entry points to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -271,12 +264,7 @@ impl DiskArchive {
         conflict: &dyn Fn(&Path) -> Conflict,
     ) -> Result<Extracted> {
         let mut destination = Destination::new(dest);
-        let mut ask = |path: &Path| match conflict(path) {
-            Conflict::Overwrite => extraction::Conflict::Overwrite,
-            Conflict::Skip => extraction::Conflict::Skip,
-            Conflict::Rename => extraction::Conflict::Rename,
-            Conflict::Cancel => extraction::Conflict::Cancel,
-        };
+        let mut ask = |path: &Path| conflict(path);
         for (i, member) in self.members.iter().enumerate() {
             if selected(wanted, i) && member.kind == Kind::Dir {
                 destination.write_entry(

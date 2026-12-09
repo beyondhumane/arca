@@ -85,6 +85,10 @@ impl From<io::Error> for Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
+/// Told how far a long job has got: done, total and the name it is on. A
+/// `false` answer stops the job.
+pub type Progress<'a> = dyn Fn(usize, usize, &str) -> bool + Sync + 'a;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Method {
     Store,

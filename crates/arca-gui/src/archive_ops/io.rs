@@ -513,7 +513,7 @@ pub(crate) fn extract_one_into(
             let mut wanted = vec![false; a.entries().len()];
             wanted[index] = true;
             a.extract(room, &wanted, password, notify, &|_| {
-                arca_rar::Conflict::Overwrite
+                arca_core::extraction::Conflict::Overwrite
             })?;
             Ok(room.join(arca_core::safe_name(&entry.name)?))
         }
@@ -523,7 +523,7 @@ pub(crate) fn extract_one_into(
             let mut wanted = vec![false; a.entries().len()];
             wanted[index] = true;
             a.extract(room, &wanted, &|_, _, _| true, &|_| {
-                arca_iso::Conflict::Overwrite
+                arca_core::extraction::Conflict::Overwrite
             })?;
             Ok(room.join(arca_core::safe_name(&entry.name)?))
         }
@@ -537,7 +537,9 @@ pub(crate) fn extract_one_into(
                     wanted[source] = true;
                 }
             }
-            a.extract(room, &wanted, notify, &|_| arca_extra::Conflict::Overwrite)?;
+            a.extract(room, &wanted, notify, &|_| {
+                arca_core::extraction::Conflict::Overwrite
+            })?;
             Ok(room.join(arca_core::safe_name(&entry.name)?))
         }
         Container::Disk => {
@@ -545,7 +547,9 @@ pub(crate) fn extract_one_into(
             let index = listed_index(entry, a.entries(), format.label())?;
             let mut wanted = vec![false; a.entries().len()];
             wanted[index] = true;
-            a.extract(room, &wanted, notify, &|_| arca_disk::Conflict::Overwrite)?;
+            a.extract(room, &wanted, notify, &|_| {
+                arca_core::extraction::Conflict::Overwrite
+            })?;
             Ok(room.join(arca_core::safe_name(&entry.name)?))
         }
         Container::SevenZ => {
@@ -895,41 +899,23 @@ pub(crate) fn extract_reporting(
     };
     if format.container() == Container::Rar {
         let a = arca_rar::RarArchive::open_with_progress(archive, password, notify)?;
-        return a.extract(dest, wanted, password, notify, &|path| match ask(path) {
-            Answer::Replace | Answer::ReplaceAll => arca_rar::Conflict::Overwrite,
-            Answer::Skip | Answer::SkipAll => arca_rar::Conflict::Skip,
-            Answer::Rename | Answer::RenameAll => arca_rar::Conflict::Rename,
-            Answer::Cancel => arca_rar::Conflict::Cancel,
+        return a.extract(dest, wanted, password, notify, &|path| {
+            conflict_of(ask(path))
         });
     }
     if format == Format::Iso {
         let a = arca_iso::IsoArchive::open_with_progress(archive, notify)?;
-        return a.extract(dest, wanted, notify, &|path| match ask(path) {
-            Answer::Replace | Answer::ReplaceAll => arca_iso::Conflict::Overwrite,
-            Answer::Skip | Answer::SkipAll => arca_iso::Conflict::Skip,
-            Answer::Rename | Answer::RenameAll => arca_iso::Conflict::Rename,
-            Answer::Cancel => arca_iso::Conflict::Cancel,
-        });
+        return a.extract(dest, wanted, notify, &|path| conflict_of(ask(path)));
     }
     if format.container() == Container::Extra {
         let a = arca_extra::ExtraArchive::open_with_progress(archive, format, notify)?;
-        let done = a.extract(dest, wanted, notify, &|path| match ask(path) {
-            Answer::Replace | Answer::ReplaceAll => arca_extra::Conflict::Overwrite,
-            Answer::Skip | Answer::SkipAll => arca_extra::Conflict::Skip,
-            Answer::Rename | Answer::RenameAll => arca_extra::Conflict::Rename,
-            Answer::Cancel => arca_extra::Conflict::Cancel,
-        })?;
+        let done = a.extract(dest, wanted, notify, &|path| conflict_of(ask(path)))?;
         *links_left_out = done.refused.len();
         return Ok(done.bytes);
     }
     if format.container() == Container::Disk {
         let a = arca_disk::DiskArchive::open_with_progress(archive, format, notify)?;
-        let done = a.extract(dest, wanted, notify, &|path| match ask(path) {
-            Answer::Replace | Answer::ReplaceAll => arca_disk::Conflict::Overwrite,
-            Answer::Skip | Answer::SkipAll => arca_disk::Conflict::Skip,
-            Answer::Rename | Answer::RenameAll => arca_disk::Conflict::Rename,
-            Answer::Cancel => arca_disk::Conflict::Cancel,
-        })?;
+        let done = a.extract(dest, wanted, notify, &|path| conflict_of(ask(path)))?;
         *links_left_out = done.refused.len();
         return Ok(done.bytes);
     }

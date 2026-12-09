@@ -2,7 +2,7 @@
 //! exposed: Arca lists, tests, previews and extracts these formats and
 //! nothing else.
 
-use arca_core::extraction::{self, Destination, Refused};
+use arca_core::extraction::{Destination, Refused};
 use arca_core::{limits, Entry, Error, Format, Method, Result};
 use std::collections::HashMap;
 use std::fs::File;
@@ -20,15 +20,8 @@ mod stream;
 const BUF: usize = 256 * 1024;
 const PREVIEW_LIMIT: u64 = 64 * 1024 * 1024;
 
-pub type Progress<'a> = dyn Fn(usize, usize, &str) -> bool + Sync + 'a;
-
-#[derive(Clone, Copy, Debug)]
-pub enum Conflict {
-    Overwrite,
-    Skip,
-    Rename,
-    Cancel,
-}
+pub use arca_core::extraction::Conflict;
+pub use arca_core::Progress;
 
 /// What a link entry points to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -279,12 +272,7 @@ impl ExtraArchive {
         conflict: &dyn Fn(&Path) -> Conflict,
     ) -> Result<Extracted> {
         let mut destination = Destination::new(dest);
-        let mut ask = |path: &Path| match conflict(path) {
-            Conflict::Overwrite => extraction::Conflict::Overwrite,
-            Conflict::Skip => extraction::Conflict::Skip,
-            Conflict::Rename => extraction::Conflict::Rename,
-            Conflict::Cancel => extraction::Conflict::Cancel,
-        };
+        let mut ask = |path: &Path| conflict(path);
         let chosen = |i: usize| selected(wanted, i);
         for (i, member) in self.members.iter().enumerate() {
             if chosen(i) && member.kind == Kind::Dir {

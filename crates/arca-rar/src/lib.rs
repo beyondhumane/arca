@@ -53,15 +53,8 @@ pub mod create_limits {
     pub const MAX_FILTERED_MEMBER_BYTES: u64 = 64 * MIB;
 }
 
-pub type Progress<'a> = dyn Fn(usize, usize, &str) -> bool + Sync + 'a;
-
-#[derive(Clone, Copy, Debug)]
-pub enum Conflict {
-    Overwrite,
-    Skip,
-    Rename,
-    Cancel,
-}
+pub use arca_core::extraction::Conflict;
+pub use arca_core::Progress;
 
 pub struct RarArchive {
     entries: Vec<Entry>,

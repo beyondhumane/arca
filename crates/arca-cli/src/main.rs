@@ -1281,11 +1281,7 @@ fn extract(
         Container::SevenZ => unreachable!(),
         Container::Rar => {
             let a = arca_rar::RarArchive::open(archive, password)?;
-            let bytes = a.extract(dest, &[], password, &|_, _, _| true, &|_| match policy {
-                OnConflict::Overwrite => arca_rar::Conflict::Overwrite,
-                OnConflict::Skip => arca_rar::Conflict::Skip,
-                OnConflict::Rename => arca_rar::Conflict::Rename,
-            })?;
+            let bytes = a.extract(dest, &[], password, &|_, _, _| true, &|_| conflict(policy))?;
             println!(
                 "{} written in {:.3} s",
                 human(bytes),
@@ -1295,11 +1291,7 @@ fn extract(
         }
         Container::Disk => {
             let a = open_disk(archive, format_kind)?;
-            let done = a.extract(dest, &[], &|_, _, _| true, &|_| match policy {
-                OnConflict::Overwrite => arca_disk::Conflict::Overwrite,
-                OnConflict::Skip => arca_disk::Conflict::Skip,
-                OnConflict::Rename => arca_disk::Conflict::Rename,
-            })?;
+            let done = a.extract(dest, &[], &|_, _, _| true, &|_| conflict(policy))?;
             for refused in &done.refused {
                 eprintln!("arca: {refused}");
             }
@@ -1308,11 +1300,7 @@ fn extract(
         }
         Container::Extra => {
             let a = open_extra(archive, format_kind)?;
-            let done = a.extract(dest, &[], &|_, _, _| true, &|_| match policy {
-                OnConflict::Overwrite => arca_extra::Conflict::Overwrite,
-                OnConflict::Skip => arca_extra::Conflict::Skip,
-                OnConflict::Rename => arca_extra::Conflict::Rename,
-            })?;
+            let done = a.extract(dest, &[], &|_, _, _| true, &|_| conflict(policy))?;
             for refused in &done.refused {
                 eprintln!("arca: {refused}");
             }
@@ -1321,11 +1309,7 @@ fn extract(
         }
         Container::Iso => {
             let a = open_iso(archive)?;
-            let bytes = a.extract(dest, &[], &|_, _, _| true, &|_| match policy {
-                OnConflict::Overwrite => arca_iso::Conflict::Overwrite,
-                OnConflict::Skip => arca_iso::Conflict::Skip,
-                OnConflict::Rename => arca_iso::Conflict::Rename,
-            })?;
+            let bytes = a.extract(dest, &[], &|_, _, _| true, &|_| conflict(policy))?;
             println!(
                 "{} written in {:.3} s",
                 human(bytes),

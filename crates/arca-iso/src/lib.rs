@@ -1,6 +1,6 @@
 //! Read-only ISO 9660 images. No image-writing API is exposed.
 
-use arca_core::extraction::{self, Destination};
+use arca_core::extraction::Destination;
 use arca_core::{Entry, Error, Result};
 use std::fs::File;
 use std::io::{self, BufReader, Read, Seek, SeekFrom, Write};
@@ -13,15 +13,8 @@ use parse::Extent;
 const BUF: usize = 256 * 1024;
 const PREVIEW_LIMIT: u64 = 64 * 1024 * 1024;
 
-pub type Progress<'a> = dyn Fn(usize, usize, &str) -> bool + Sync + 'a;
-
-#[derive(Clone, Copy, Debug)]
-pub enum Conflict {
-    Overwrite,
-    Skip,
-    Rename,
-    Cancel,
-}
+pub use arca_core::extraction::Conflict;
+pub use arca_core::Progress;
 
 pub struct IsoArchive {
     path: PathBuf,
@@ -162,12 +155,7 @@ impl IsoArchive {
                 entry.is_dir,
                 entry.mtime,
                 &mut reader,
-                &mut |path| match conflict(path) {
-                    Conflict::Overwrite => extraction::Conflict::Overwrite,
-                    Conflict::Skip => extraction::Conflict::Skip,
-                    Conflict::Rename => extraction::Conflict::Rename,
-                    Conflict::Cancel => extraction::Conflict::Cancel,
-                },
+                &mut |path| conflict(path),
             );
             match result {
                 Ok(bytes) => written += bytes.unwrap_or(0),
