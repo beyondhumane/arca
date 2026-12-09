@@ -364,17 +364,15 @@ fn unrecognized(p: &Path) -> Error {
             format.label()
         ));
     }
-    {
-        let known: Vec<String> = Format::SUFFIXES
-            .iter()
-            .map(|(suffix, _)| format!(".{suffix}"))
-            .collect();
-        Error::Unsupported(format!(
-            "unrecognized extension in '{}' (recognized: {})",
-            p.display(),
-            known.join(", ")
-        ))
-    }
+    let known: Vec<String> = Format::SUFFIXES
+        .iter()
+        .map(|(suffix, _)| format!(".{suffix}"))
+        .collect();
+    Error::Unsupported(format!(
+        "unrecognized extension in '{}' (recognized: {})",
+        p.display(),
+        known.join(", ")
+    ))
 }
 
 fn split_is_read_only() -> Error {
@@ -622,8 +620,8 @@ fn add_tree<W: Write>(
         let file = File::open(&s.path)?;
         let meta = file.metadata()?;
         let mode = arca_tar::mode_of(&meta);
-        let entrada = BufReader::with_capacity(BUF, file);
-        w.add(&s.name, meta.len(), s.mtime, mode, entrada)?;
+        let data = BufReader::with_capacity(BUF, file);
+        w.add(&s.name, meta.len(), s.mtime, mode, data)?;
     }
     add_links(w, links)
 }
@@ -653,7 +651,7 @@ fn resolve_threads(requested: usize) -> usize {
         .unwrap_or(1)
 }
 
-fn resolve_codec(c: CodecArg, format_kind: Format) -> Result<Codec> {
+fn resolve_codec(c: CodecArg) -> Result<Codec> {
     Ok(match c {
         CodecArg::Store => Codec::Store,
         CodecArg::Deflate => Codec::Deflate,
@@ -666,10 +664,7 @@ fn resolve_codec(c: CodecArg, format_kind: Format) -> Result<Codec> {
                 "bzip2 creation requires .7z, .bz2 or .tar.bz2".into(),
             ))
         }
-        CodecArg::Auto => match format_kind {
-            Format::Zip => Codec::Deflate,
-            _ => Codec::Deflate,
-        },
+        CodecArg::Auto => Codec::Deflate,
     })
 }
 
@@ -851,7 +846,7 @@ fn create(
             )));
         }
     }
-    let codec = resolve_codec(if stream { CodecArg::Auto } else { codec_arg }, format_kind)?;
+    let codec = resolve_codec(if stream { CodecArg::Auto } else { codec_arg })?;
     let mut threads = resolve_threads(requested_threads);
     let own = arca_core::extraction::OwnOutput::new(out);
     let (mut raw_list, mut links) = collect_files(inputs)?;
@@ -888,8 +883,6 @@ fn create(
     let t0 = Instant::now();
     let final_size = match format_kind.container() {
         Container::SevenZ => unreachable!(),
-        // Nothing to report while it runs -- the summary is printed at the end
-        // -- so the answer to "carry on?" is always yes.
         Container::Rar | Container::Iso | Container::Extra | Container::Disk => {
             return Err(format_kind.read_only())
         }
@@ -1010,6 +1003,18 @@ fn parts_note(written: u64, volume: Option<u64>) -> String {
     }
 }
 
+fn row(out: &mut impl Write, e: &arca_core::Entry, link: &str) -> Result<()> {
+    writeln!(
+        out,
+        "{:>12}  {:>7}  {:>5.1}%  {}{link}",
+        e.size,
+        e.method.name(),
+        e.ratio() * 100.0,
+        e.name
+    )?;
+    Ok(())
+}
+
 fn list(archive: &Path, time: bool, password: Option<&str>) -> Result<()> {
     let t0 = Instant::now();
     let format_kind = detect_archive(archive)?;
@@ -1022,14 +1027,7 @@ fn list(archive: &Path, time: bool, password: Option<&str>) -> Result<()> {
         Container::SevenZ => {
             let a = arca_7z::SevenZArchive::open(arca_core::volumes::open(archive)?, password)?;
             for e in a.entries() {
-                writeln!(
-                    out,
-                    "{:>12}  {:>7}  {:>5.1}%  {}",
-                    e.size,
-                    e.method.name(),
-                    e.ratio() * 100.0,
-                    e.name
-                )?;
+                row(&mut out, e, "")?;
                 n += 1;
                 bytes += e.size;
             }
@@ -1037,14 +1035,7 @@ fn list(archive: &Path, time: bool, password: Option<&str>) -> Result<()> {
         Container::Rar => {
             let a = arca_rar::RarArchive::open(archive, password)?;
             for e in a.entries() {
-                writeln!(
-                    out,
-                    "{:>12}  {:>7}  {:>5.1}%  {}",
-                    e.size,
-                    e.method.name(),
-                    e.ratio() * 100.0,
-                    e.name
-                )?;
+                row(&mut out, e, "")?;
                 n += 1;
                 bytes += e.size;
             }
@@ -1053,14 +1044,7 @@ fn list(archive: &Path, time: bool, password: Option<&str>) -> Result<()> {
         Container::Iso => {
             let a = open_iso(archive)?;
             for e in a.entries() {
-                writeln!(
-                    out,
-                    "{:>12}  {:>7}  {:>5.1}%  {}",
-                    e.size,
-                    e.method.name(),
-                    e.ratio() * 100.0,
-                    e.name
-                )?;
+                row(&mut out, e, "")?;
                 n += 1;
                 bytes += e.size;
             }
@@ -1073,14 +1057,7 @@ fn list(archive: &Path, time: bool, password: Option<&str>) -> Result<()> {
                     Some(arca_extra::Link::Hard(target)) => format!(" link to {target}"),
                     None => String::new(),
                 };
-                writeln!(
-                    out,
-                    "{:>12}  {:>7}  {:>5.1}%  {}{link}",
-                    e.size,
-                    e.method.name(),
-                    e.ratio() * 100.0,
-                    e.name
-                )?;
+                row(&mut out, e, &link)?;
                 n += 1;
                 bytes += e.size;
             }
@@ -1092,14 +1069,7 @@ fn list(archive: &Path, time: bool, password: Option<&str>) -> Result<()> {
                     Some(arca_disk::Link::Symbolic(target)) => format!(" -> {target}"),
                     None => String::new(),
                 };
-                writeln!(
-                    out,
-                    "{:>12}  {:>7}  {:>5.1}%  {}{link}",
-                    e.size,
-                    e.method.name(),
-                    e.ratio() * 100.0,
-                    e.name
-                )?;
+                row(&mut out, e, &link)?;
                 n += 1;
                 bytes += e.size;
             }
@@ -1107,14 +1077,7 @@ fn list(archive: &Path, time: bool, password: Option<&str>) -> Result<()> {
         Container::Zip => {
             let a = ZipArchive::open(arca_core::volumes::open(archive)?)?;
             for (i, e) in a.entries().iter().enumerate() {
-                writeln!(
-                    out,
-                    "{:>12}  {:>7}  {:>5.1}%  {}",
-                    e.size,
-                    e.method.name(),
-                    e.ratio() * 100.0,
-                    e.name
-                )?;
+                row(&mut out, e, "")?;
                 n += 1;
                 bytes += e.size;
                 if let Some(c) = a.entry_comment(i) {
@@ -1133,14 +1096,7 @@ fn list(archive: &Path, time: bool, password: Option<&str>) -> Result<()> {
         }
         Container::Gz | Container::Xz | Container::Bz2 | Container::Zst => {
             let e = arca_stream::entry(archive, format_kind)?;
-            writeln!(
-                out,
-                "{:>12}  {:>7}  {:>5.1}%  {}",
-                e.size,
-                e.method.name(),
-                e.ratio() * 100.0,
-                e.name
-            )?;
+            row(&mut out, &e, "")?;
             n = 1;
             bytes = e.size;
         }
@@ -1543,13 +1499,7 @@ fn change_password(
     }
 
     let target = out.unwrap_or(archive);
-    let temp = target.with_file_name(format!(
-        "{}.arca-new",
-        target
-            .file_name()
-            .map(|s| s.to_string_lossy().to_string())
-            .unwrap_or_default()
-    ));
+    let temp = staged_path(target);
     let t0 = Instant::now();
 
     let bytes = match arca_zip::rewrite_password(archive, &temp, current, new, &|_, _, _| true) {
@@ -1595,28 +1545,29 @@ fn printable(text: &str) -> String {
 
 // What the listing leaves out goes to stderr so `arca l` output stays a
 // clean list for scripts.
-fn open_iso(archive: &Path) -> Result<arca_iso::IsoArchive> {
-    let a = arca_iso::IsoArchive::open(archive)?;
-    for notice in a.notices() {
+fn noted<T, N: std::fmt::Display>(archive: T, notices: impl Fn(&T) -> &[N]) -> T {
+    for notice in notices(&archive) {
         eprintln!("note: {notice}");
     }
-    Ok(a)
+    archive
+}
+
+fn open_iso(archive: &Path) -> Result<arca_iso::IsoArchive> {
+    Ok(noted(arca_iso::IsoArchive::open(archive)?, |a| a.notices()))
 }
 
 fn open_extra(archive: &Path, format_kind: Format) -> Result<arca_extra::ExtraArchive> {
-    let a = arca_extra::ExtraArchive::open(archive, format_kind)?;
-    for notice in a.notices() {
-        eprintln!("note: {notice}");
-    }
-    Ok(a)
+    Ok(noted(
+        arca_extra::ExtraArchive::open(archive, format_kind)?,
+        |a| a.notices(),
+    ))
 }
 
 fn open_disk(archive: &Path, format_kind: Format) -> Result<arca_disk::DiskArchive> {
-    let a = arca_disk::DiskArchive::open(archive, format_kind)?;
-    for notice in a.notices() {
-        eprintln!("note: {notice}");
-    }
-    Ok(a)
+    Ok(noted(
+        arca_disk::DiskArchive::open(archive, format_kind)?,
+        |a| a.notices(),
+    ))
 }
 
 fn test_archive(archive: &Path, password: Option<&str>) -> Result<()> {
@@ -1657,7 +1608,7 @@ fn test_archive(archive: &Path, password: Option<&str>) -> Result<()> {
                 match a.extract_to_with(i, io::sink(), password) {
                     Ok(_) => n += 1,
                     Err(e) => {
-                        eprintln!("  FALLO  {name}: {e}");
+                        eprintln!("  FAILED  {name}: {e}");
                         failures += 1;
                     }
                 }
