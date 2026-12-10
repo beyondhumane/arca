@@ -57,7 +57,7 @@ pub fn repair<R: Read + Seek, W: Write + Seek>(source: R, out: W) -> Result<(W, 
 pub fn repair_with<R: Read + Seek, W: Write + Seek>(
     mut source: R,
     out: W,
-    notify: &(dyn Fn(usize, usize, &str) -> bool + Sync),
+    notify: &Progress,
 ) -> Result<(W, Repaired)> {
     let total = source.seek(SeekFrom::End(0))?;
     // A candidate that fails is passed by one byte, so a hostile file can
@@ -80,7 +80,7 @@ pub fn repair_with<R: Read + Seek, W: Write + Seek>(
 fn repair_within<R: Read + Seek, W: Write + Seek>(
     mut source: R,
     out: W,
-    notify: &(dyn Fn(usize, usize, &str) -> bool + Sync),
+    notify: &Progress,
     mut budget: Budget,
 ) -> Result<(W, Repaired)> {
     let total = source.seek(SeekFrom::End(0))?;
