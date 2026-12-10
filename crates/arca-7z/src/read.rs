@@ -3,7 +3,7 @@ use std::io::{self, Read, Seek, SeekFrom};
 use arca_core::{Entry, Error, Method, Result};
 use sevenz_rust2::{Archive, BlockDecoder, EncoderMethod as M, Password};
 
-use crate::{entry_path, upstream};
+use crate::{entry_path, is_encrypted, truncated, upstream};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
@@ -67,15 +67,7 @@ impl<R: Read + Seek> SevenZArchive<R> {
         if packed_end > len {
             return Err(Error::Format("truncated 7z packed streams".into()));
         }
-        let encrypted_blocks: Vec<bool> = archive
-            .blocks
-            .iter()
-            .map(|b| {
-                b.coders
-                    .iter()
-                    .any(|c| c.encoder_method_id() == M::ID_AES256_SHA256)
-            })
-            .collect();
+        let encrypted_blocks: Vec<bool> = archive.blocks.iter().map(is_encrypted).collect();
         let mut entries = Vec::with_capacity(archive.files.len());
         let mut names = std::collections::HashSet::new();
         let mut total_size = 0u64;
@@ -188,11 +180,7 @@ impl<R: Read + Seek> SevenZArchive<R> {
         let archive = &self.archive;
         let mut checks = Vec::new();
         for (block, coders) in archive.blocks.iter().enumerate() {
-            if !coders
-                .coders
-                .iter()
-                .any(|c| c.encoder_method_id() == M::ID_AES256_SHA256)
-            {
+            if !is_encrypted(coders) {
                 continue;
             }
             let first = archive.stream_map.block_first_file_index[block];
@@ -379,11 +367,7 @@ impl<R: Read + Seek> SevenZArchive<R> {
                 _ => e,
             })?;
             if stream.consumed != entry.size {
-                return Err(if entry.encrypted {
-                    Error::PasswordOrCorrupt
-                } else {
-                    Error::Format("truncated 7z entry".into())
-                });
+                return Err(truncated(entry.encrypted));
             }
             bytes += stream.consumed;
             if selected[index] {
@@ -399,10 +383,7 @@ impl<R: Read + Seek> SevenZArchive<R> {
             let mut index = self.archive.stream_map.block_first_file_index[block];
             let mut callback_error = None;
             let no_password = Password::empty();
-            let block_encrypted = self.archive.blocks[block]
-                .coders
-                .iter()
-                .any(|coder| coder.encoder_method_id() == M::ID_AES256_SHA256);
+            let block_encrypted = is_encrypted(&self.archive.blocks[block]);
             let password = if block_encrypted {
                 &self.password
             } else {

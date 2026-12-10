@@ -19,9 +19,12 @@ use sevenz_rust2::{
     ArchiveEntry, ArchiveWriter, BlockDecoder, EncoderMethod as M, Password, SourceReader,
 };
 
-use crate::write::{header_methods, methods, new_entry, push_files, workers, Stage, Tracker};
+use crate::write::{
+    header_methods, methods, new_entry, push_files, source_metadata, workers, Stage, Tracker,
+};
 use crate::{
-    entry_path, upstream, Compression, CreateOptions, Phase, Progress, SevenZArchive, Source,
+    entry_path, is_encrypted, truncated, upstream, Compression, CreateOptions, Progress,
+    SevenZArchive, Source,
 };
 
 /// Something to put in: a file read from `source`, or with no source a
@@ -87,22 +90,11 @@ pub fn rewrite_7z(
         hide_names: source.archive.header_encrypted,
         compression: compression_of(&source.archive),
     };
-    let mut added = Vec::with_capacity(change.add.len());
-    for addition in change.add {
-        let meta = match &addition.source {
-            Some(path) => {
-                let meta = fs::symlink_metadata(path)?;
-                if !meta.is_file() && !meta.is_dir() {
-                    return Err(Error::Unsupported(
-                        "7z source is not a regular file or directory".into(),
-                    ));
-                }
-                Some(meta)
-            }
-            None => None,
-        };
-        added.push(meta);
-    }
+    let added: Vec<Option<fs::Metadata>> = change
+        .add
+        .iter()
+        .map(|addition| addition.source.as_deref().map(source_metadata).transpose())
+        .collect::<Result<_>>()?;
     let folders: Vec<bool> = added
         .iter()
         .map(|meta| meta.as_ref().is_none_or(fs::Metadata::is_dir))
@@ -130,11 +122,13 @@ pub fn rewrite_7z(
     let mut writer = ArchiveWriter::new(BufWriter::new(fs::File::create(output)?))
         .map_err(|e| upstream(e, false))?;
     writer.set_encrypt_header(options.hide_names);
-    let mut progress = Counter {
+    let mut progress = Tracker {
         notify,
         total,
         done: 0,
         bytes: 0,
+        cancelled: false,
+        changed: false,
     };
     let mut recoded = Vec::new();
     let mut copied = vec![false; source.archive.blocks.len()];
@@ -190,14 +184,7 @@ pub fn rewrite_7z(
         }
     }
     let full: Vec<usize> = (0..sources.len()).collect();
-    let tracker = RefCell::new(Tracker {
-        notify: &mut *progress.notify,
-        total,
-        done: progress.done,
-        bytes: progress.bytes,
-        cancelled: false,
-        changed: false,
-    });
+    let tracker = RefCell::new(progress);
     push_files(&mut writer, &sources, &metadata, &full, &options, &tracker)?;
     expected.extend(sources.iter().map(|s| s.name.clone()));
 
@@ -329,38 +316,13 @@ fn plan<R: Read + io::Seek>(
     Ok(plan)
 }
 
-/// The caller's progress, counted across every block and every addition.
-struct Counter<'n> {
-    notify: &'n mut dyn FnMut(Progress<'_>) -> bool,
-    total: usize,
-    done: usize,
-    bytes: u64,
-}
-
-impl Counter<'_> {
-    fn tell(&mut self, name: &str) -> Result<()> {
-        let progress = Progress {
-            phase: Phase::Create,
-            entries_done: self.done,
-            entries_total: self.total,
-            bytes_done: self.bytes,
-            name,
-        };
-        if (self.notify)(progress) {
-            Ok(())
-        } else {
-            Err(Error::Cancelled)
-        }
-    }
-}
-
 /// An entry with no data: a folder, an empty file. It keeps every attribute
 /// of `entry` and takes `name`.
 fn push_empty<W: Write + io::Seek>(
     writer: &mut ArchiveWriter<W>,
     mut entry: ArchiveEntry,
     name: &str,
-    progress: &mut Counter<'_>,
+    progress: &mut Tracker<'_>,
     expected: &mut Vec<String>,
 ) -> Result<()> {
     progress.tell(name)?;
@@ -382,7 +344,7 @@ fn copy_block<R: Read + io::Seek, W: Write + io::Seek>(
     plan: &[Option<String>],
     options: &CreateOptions<'_>,
     writer: &mut ArchiveWriter<W>,
-    progress: &mut Counter<'_>,
+    progress: &mut Tracker<'_>,
     expected: &mut Vec<String>,
 ) -> Result<Option<Recoded>> {
     let archive = &source.archive;
@@ -407,10 +369,7 @@ fn copy_block<R: Read + io::Seek, W: Write + io::Seek>(
     if pieces.is_empty() {
         return Ok(None);
     }
-    let encrypted = archive.blocks[block]
-        .coders
-        .iter()
-        .any(|c| c.encoder_method_id() == M::ID_AES256_SHA256);
+    let encrypted = is_encrypted(&archive.blocks[block]);
     let (chain, lost) = chain_of(&archive.blocks[block]);
     let size = archive.blocks[block].get_unpack_size();
     writer.set_content_methods(methods(
@@ -497,7 +456,7 @@ fn broken(error: io::Error, encrypted: bool) -> Error {
 struct Feed<'r, 'p, 'n> {
     reader: Box<dyn Read + 'r>,
     at: u64,
-    progress: &'p mut Counter<'n>,
+    progress: &'p mut Tracker<'n>,
     encrypted: bool,
     stopped: Option<Error>,
 }
@@ -511,14 +470,7 @@ impl Feed<'_, '_, '_> {
 
     fn read_some(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let n = match self.reader.read(buf) {
-            Ok(0) if !buf.is_empty() => {
-                let error = if self.encrypted {
-                    Error::PasswordOrCorrupt
-                } else {
-                    Error::Format("truncated 7z entry".into())
-                };
-                return Err(self.stop(error));
-            }
+            Ok(0) if !buf.is_empty() => return Err(self.stop(truncated(self.encrypted))),
             Ok(n) => n,
             Err(e) if e.kind() == io::ErrorKind::Interrupted => 0,
             Err(e) => {
