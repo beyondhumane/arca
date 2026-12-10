@@ -37,7 +37,8 @@ El instalador es el propio de Arca, `arca-setup`, y lo genera `windows/build-set
 ### Asociaciones de archivos
 
 Con la opción de asociaciones activada, el instalador añade Arca a **Abrir con**
-y a **Configuración > Aplicaciones predeterminadas** para estas extensiones:
+y a **Configuración > Aplicaciones predeterminadas** para las extensiones
+marcadas en **Elegir formatos**. Salvo que las cambies, van todas estas:
 
 | Extensiones | Formatos |
 | --- | --- |
@@ -47,22 +48,26 @@ y a **Configuración > Aplicaciones predeterminadas** para estas extensiones:
 | `.bz2`, `.tbz2`, `.tbz` | BZ2 y TAR.BZ2 |
 | `.zst`, `.tzst` | ZST y TAR.ZST |
 | `.cpio`, `.cab`, `.lzh`, `.lha` | CPIO, CAB y LZH, de solo lectura |
-| `.iso` | Imágenes de disco ISO, solo si se piden |
+| `.iso` | Imágenes de disco ISO, solo si las marcas |
 
 Windows se fija solo en la última extensión, así que para él `copia.tar.xz` es
 un fichero `.xz`; Arca lee el nombre completo y lo abre como TAR.XZ.
 
 Arca nunca se hace predeterminada por su cuenta: se registra junto a lo que ya
 abre esos ficheros, y eres tú quien la elige en **Abrir con** o en
-Configuración. El instalador hace una excepción: toma
+Configuración. El instalador hace una excepción: mientras `.zip` esté marcado, toma
 `.zip` para tu cuenta de usuario, para que aparezca **Nuevo > Archivo ZIP de
 Arca** en el Explorador, y se lo devuelve a quien lo tuviera antes al
 desinstalar Arca.
 
 Las imágenes de disco vienen desactivadas, porque el Explorador ya las monta.
-Abre el instalador con `--iso` o, en la instalación de desarrollo, ejecuta `windows\install.ps1 -Iso`. Si vuelves
-a instalar sin ellas, se retira el registro de las imágenes de disco que hizo
-una instalación anterior.
+Marca `.iso` en **Elegir formatos**, abre el instalador con `--iso` o, en la
+instalación de desarrollo, ejecuta `windows\install.ps1 -Iso`.
+
+Al desmarcar una extensión, se retira la que registró una instalación anterior.
+Las actualizaciones recuerdan lo que dejaste fuera: el instalador guarda esa
+lista en su entrada de desinstalación, así que una actualización silenciosa
+vuelve a registrar los mismos formatos.
 
 Los paquetes y documentos basados en ZIP (`.jar`, `.apk`, `.epub`, `.cbz` y el
 resto de [contenedores ZIP](zip-containers.md)) y los cómics `.cbr` nunca se

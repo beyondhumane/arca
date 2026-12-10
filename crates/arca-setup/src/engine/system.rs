@@ -1,9 +1,10 @@
 use super::{
-    associations::{file_types, FileType},
+    associations::{file_types, remembered, skipped_text, FileType},
     encoded_command, path_with, path_without, quote_ps, Choices, GUI_EXE, MANIFEST, SHELL_DLL,
     UNINSTALLER, VERSION,
 };
 use std::{
+    collections::BTreeSet,
     fmt::Display,
     fs, io,
     os::windows::process::CommandExt,
@@ -169,12 +170,12 @@ fn application() -> String {
     format!(r"Software\Classes\Applications\{GUI_EXE}")
 }
 
-pub fn register_associations(dir: &Path, iso: bool) -> Res<()> {
+pub fn register_associations(dir: &Path, chosen: &BTreeSet<String>) -> Res<()> {
     let exe = dir.join(GUI_EXE).display().to_string();
     let command = format!("\"{exe}\" \"%1\"");
     let application = application();
     for kind in file_types() {
-        if kind.on_request && !iso {
+        if !chosen.contains(&kind.extension) {
             unregister_type(&kind)?;
             continue;
         }
@@ -209,7 +210,19 @@ pub fn register_associations(dir: &Path, iso: bool) -> Res<()> {
         "Arca",
         r"Software\Arca\Capabilities",
     )?;
-    own_zip()
+    if chosen.contains(".zip") {
+        own_zip()
+    } else {
+        give_back_zip()
+    }
+}
+
+/// Kept in the uninstall entry, which outlives the associations, so that an
+/// update leaves out what the user left out.
+const SKIPPED_TYPES: &str = "ArcaSkippedTypes";
+
+pub fn remember_formats(chosen: &BTreeSet<String>) -> Res<()> {
+    set(UNINSTALL_KEY, SKIPPED_TYPES, &skipped_text(chosen))
 }
 
 /// An archive with nothing in it: the end-of-central-directory record alone.
@@ -364,7 +377,14 @@ pub fn installed_choices(dir: &Path) -> Choices {
     Choices {
         menu: exists(&format!(r"Software\Classes\CLSID\{CLASSIC_CLSID}")),
         assoc: exists(r"Software\Arca\Capabilities"),
-        iso: exists(r"Software\Classes\Arca.iso"),
+        formats: remembered(
+            hkcu()
+                .open_subkey(UNINSTALL_KEY)
+                .and_then(|key| key.get_value::<String, _>(SKIPPED_TYPES))
+                .ok()
+                .as_deref(),
+            |kind| exists(&format!(r"Software\Classes\{}", kind.progid)),
+        ),
         path: super::path_has(&current, &dir.display().to_string()),
     }
 }

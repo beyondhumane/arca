@@ -220,6 +220,38 @@ pub fn switch(ui: &mut Ui, on: bool, label: &str) -> Response {
     response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
+pub fn checkbox(ui: &mut Ui, on: bool, label: &str, width: f32) -> Response {
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), theme::text(13.5), hex(INK));
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 22.), Sense::click());
+    response.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, ui.is_enabled(), on, label));
+    if ui.is_rect_visible(rect) {
+        let t = ui.ctx().animate_bool_with_time_and_easing(
+            response.id,
+            on,
+            0.12,
+            egui::emath::easing::cubic_out,
+        );
+        let painter = ui.painter();
+        let tick = Rect::from_center_size(pos2(rect.left() + 9., rect.center().y), vec2(18., 18.));
+        painter.rect_filled(tick, 5, hex(WHITE).lerp_to_gamma(hex(BLUE), t));
+        painter.rect_stroke(
+            tick,
+            5,
+            Stroke::new(1.5, hex(SWITCH_OFF).lerp_to_gamma(hex(BLUE), t)),
+            StrokeKind::Inside,
+        );
+        if t > 0. {
+            glyph(painter, tick.shrink(4.), Glyph::Check, alpha(WHITE, t));
+        }
+        let text = pos2(tick.right() + 8., rect.center().y - galley.size().y / 2.);
+        painter.galley(text, galley, hex(INK));
+        focus_ring(ui, &response, tick, 5.);
+    }
+    response.on_hover_cursor(CursorIcon::PointingHand)
+}
+
 pub fn card() -> egui::Frame {
     egui::Frame::new()
         .fill(alpha(WHITE, 0.82))

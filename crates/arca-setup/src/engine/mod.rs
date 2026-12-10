@@ -1,5 +1,4 @@
-#[cfg(any(windows, test))]
-mod associations;
+pub mod associations;
 #[cfg(windows)]
 mod install;
 mod payload;
@@ -8,7 +7,10 @@ mod system;
 #[cfg(windows)]
 mod uninstall;
 
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+};
 
 /// The release's number, which the workflow passes in: a preview goes out one
 /// patch ahead of Cargo.toml, and the Windows 11 package needs it numeric.
@@ -45,11 +47,12 @@ pub enum Mode {
     Uninstall,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Choices {
     pub menu: bool,
     pub assoc: bool,
-    pub iso: bool,
+    /// The extensions, with their dot, that Arca opens when `assoc` is on.
+    pub formats: BTreeSet<String>,
     pub path: bool,
 }
 
@@ -58,7 +61,7 @@ impl Default for Choices {
         Choices {
             menu: true,
             assoc: true,
-            iso: false,
+            formats: associations::offered(),
             path: true,
         }
     }

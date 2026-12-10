@@ -1,4 +1,5 @@
 use arca_core::{Association, Container, Format};
+use std::collections::BTreeSet;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileType {
@@ -21,6 +22,49 @@ pub fn file_types() -> Vec<FileType> {
             },
             on_request: format.association() == Association::OnRequest,
         })
+        .collect()
+}
+
+/// What a fresh install opens with Arca: every offered type, and none of
+/// those Windows handles itself unless asked.
+pub fn offered() -> BTreeSet<String> {
+    file_types()
+        .into_iter()
+        .filter(|kind| !kind.on_request)
+        .map(|kind| kind.extension)
+        .collect()
+}
+
+/// The types left out, as the uninstall entry keeps them between updates.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn skipped_text(chosen: &BTreeSet<String>) -> String {
+    file_types()
+        .into_iter()
+        .filter(|kind| !chosen.contains(&kind.extension))
+        .map(|kind| kind.extension)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The types an earlier install chose. One that kept no list chose every
+/// offered type plus whichever asked-for type it registered; a type that
+/// came after the list was written is taken as chosen unless it is asked for.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn remembered(
+    skipped: Option<&str>,
+    registered: impl Fn(&FileType) -> bool,
+) -> BTreeSet<String> {
+    let left_out: Option<BTreeSet<&str>> = skipped.map(|text| text.split_whitespace().collect());
+    file_types()
+        .into_iter()
+        .filter(|kind| match &left_out {
+            Some(left_out) if kind.on_request => {
+                !left_out.contains(kind.extension.as_str()) && registered(kind)
+            }
+            Some(left_out) => !left_out.contains(kind.extension.as_str()),
+            None => !kind.on_request || registered(kind),
+        })
+        .map(|kind| kind.extension)
         .collect()
 }
 
@@ -60,6 +104,40 @@ mod tests {
             .step_by(2)
             .map(str::to_string)
             .collect()
+    }
+
+    #[test]
+    fn what_was_left_out_stays_out_and_a_new_type_comes_in() {
+        let all: BTreeSet<String> = file_types()
+            .into_iter()
+            .map(|kind| kind.extension)
+            .collect();
+        assert_eq!(offered(), extensions(false));
+
+        let mut chosen = offered();
+        chosen.remove(".rar");
+        chosen.insert(".iso".to_string());
+        let text = skipped_text(&chosen);
+        assert_eq!(text, ".rar");
+        assert_eq!(remembered(Some(&text), |_| true), chosen);
+
+        let older = skipped_text(&offered());
+        assert_eq!(older, ".iso");
+        let without_cab = older.replace(".iso", ".iso .cab");
+        let mut expected = offered();
+        expected.remove(".cab");
+        assert_eq!(remembered(Some(&without_cab), |_| false), expected);
+
+        assert_eq!(remembered(Some(""), |_| false), extensions(false));
+        assert_eq!(remembered(Some(""), |_| true), all);
+    }
+
+    #[test]
+    fn an_install_that_kept_no_list_chose_what_it_registered() {
+        assert_eq!(remembered(None, |_| false), offered());
+        let mut with_iso = offered();
+        with_iso.insert(".iso".to_string());
+        assert_eq!(remembered(None, |kind| kind.progid == "Arca.iso"), with_iso);
     }
 
     #[test]

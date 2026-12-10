@@ -1,7 +1,7 @@
 use crate::{
     app::{step_states, Setup, HEADER},
     assets,
-    engine::{Choices, Mode},
+    engine::{self, Choices, Mode},
     theme::{self, hex, LINE, MUTED, SLATE, WHITE},
     ui::{self, Glyph},
 };
@@ -19,6 +19,9 @@ pub(crate) enum Action {
     Finish,
     Releases,
     Toggle(fn(&mut Choices) -> &mut bool),
+    Formats,
+    Format(usize),
+    AllFormats(bool),
 }
 
 fn heading(ui: &mut Ui, text: &str, size: f32) {
@@ -132,6 +135,7 @@ impl Setup {
         hint: &str,
         on: bool,
         toggle: fn(&mut Choices) -> &mut bool,
+        more: Option<&str>,
     ) -> Option<Action> {
         row(ui, 16., |ui| {
             let clicked = ui::switch(ui, on, title).clicked();
@@ -144,7 +148,17 @@ impl Setup {
                         .color(hex(MUTED)),
                 );
             });
-            clicked.then_some(Action::Toggle(toggle))
+            let more = more.is_some_and(|label| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui::link(ui, label).clicked()
+                })
+                .inner
+            });
+            if more {
+                Some(Action::Formats)
+            } else {
+                clicked.then_some(Action::Toggle(toggle))
+            }
         })
     }
 
@@ -163,27 +177,30 @@ impl Setup {
             ui::card().show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing.y = 12.;
-                for (title, hint, on, toggle) in [
+                for (title, hint, on, toggle, more) in [
                     (
                         s.option_menu,
                         s.option_menu_hint,
                         self.choices.menu,
                         (|choices| &mut choices.menu) as fn(&mut Choices) -> &mut bool,
+                        None,
                     ),
                     (
                         s.option_assoc,
                         s.option_assoc_hint,
                         self.choices.assoc,
                         |choices| &mut choices.assoc,
+                        Some(s.choose_formats),
                     ),
                     (
                         s.option_path,
                         s.option_path_hint,
                         self.choices.path,
                         |choices| &mut choices.path,
+                        None,
                     ),
                 ] {
-                    if let Some(chosen) = self.option_row(ui, title, hint, on, toggle) {
+                    if let Some(chosen) = self.option_row(ui, title, hint, on, toggle, more) {
                         action = Some(chosen);
                     }
                 }
@@ -203,6 +220,59 @@ impl Setup {
                             .font(theme::text(12.5))
                             .color(hex(MUTED)),
                     );
+                });
+            });
+            ui.add_space(16.);
+            row(ui, 12., |ui| {
+                if ui::secondary_button(ui, s.back, Some(Glyph::ChevronLeft)).clicked() {
+                    action = Some(Action::Back);
+                }
+                if ui::primary_button(ui, s.install, None, true).clicked() {
+                    action = Some(Action::Begin);
+                }
+            });
+            action
+        })
+    }
+
+    pub(crate) fn formats(&self, ui: &mut Ui, area: Rect) -> Option<Action> {
+        const COLUMNS: usize = 6;
+        let s = self.lang.strings();
+        let area = Rect::from_min_max(
+            pos2(area.left() + 64., area.top() + HEADER + 4.),
+            pos2(area.right() - 64., area.bottom()),
+        );
+        column(ui, area, Align::Min, false, "formats", |ui| {
+            let mut action = None;
+            heading(ui, s.formats_title, 24.);
+            ui.add_space(4.);
+            body(ui, s.formats_body, 14., SLATE);
+            ui.add_space(14.);
+            ui::card().show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.spacing_mut().item_spacing = vec2(0., 8.);
+                let width = ui.available_width() / COLUMNS as f32;
+                let kinds = engine::associations::file_types();
+                for (line, kinds) in kinds.chunks(COLUMNS).enumerate() {
+                    row(ui, 0., |ui| {
+                        for (index, kind) in kinds.iter().enumerate() {
+                            let on = self.choices.formats.contains(&kind.extension);
+                            if ui::checkbox(ui, on, &kind.extension, width).clicked() {
+                                action = Some(Action::Format(line * COLUMNS + index));
+                            }
+                        }
+                    });
+                }
+                let (rule, _) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), 1.), egui::Sense::hover());
+                ui.painter().rect_filled(rule, 0, hex(LINE));
+                row(ui, 16., |ui| {
+                    if ui::link(ui, s.all_formats).clicked() {
+                        action = Some(Action::AllFormats(true));
+                    }
+                    if ui::link(ui, s.no_formats).clicked() {
+                        action = Some(Action::AllFormats(false));
+                    }
                 });
             });
             ui.add_space(16.);
