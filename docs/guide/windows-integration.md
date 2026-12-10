@@ -47,7 +47,7 @@ All of these are ticked unless you change them:
 | `.bz2`, `.tbz2`, `.tbz` | BZ2 and TAR.BZ2 |
 | `.zst`, `.tzst` | ZST and TAR.ZST |
 | `.cpio`, `.cab`, `.lzh`, `.lha` | CPIO, CAB and LZH, read-only |
-| `.iso` | ISO disc images, off unless ticked |
+| `.iso` | ISO disc images |
 
 Windows matches on the last extension, so `backup.tar.xz` is an `.xz` file to
 it; Arca still reads the whole name and opens it as TAR.XZ.
@@ -58,9 +58,9 @@ makes one exception: while `.zip` is ticked it takes `.zip` for your user
 account so that **New > Arca ZIP archive** appears in Explorer, and hands it
 back to whatever had it before when Arca is uninstalled.
 
-Disc images are off by default, because Explorer mounts them itself. Tick
-`.iso` under **Choose formats**, start the installer with `--iso`, or run
-`windows\install.ps1 -Iso` for the development install.
+Disc images are ticked too. Arca only joins **Open with**, so double-clicking
+an `.iso` still mounts it in Explorer. The development install,
+`windows\install.ps1`, leaves them out unless you pass `-Iso`.
 
 Unticking an extension takes it back from an earlier install. Updates
 remember what you left out: the installer keeps that list in its uninstall

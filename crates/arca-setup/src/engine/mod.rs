@@ -61,7 +61,7 @@ impl Default for Choices {
         Choices {
             menu: true,
             assoc: true,
-            formats: associations::offered(),
+            formats: associations::every(),
             path: true,
         }
     }

@@ -310,7 +310,7 @@ impl Setup {
         let value = which(&mut self.choices);
         *value = !*value;
         if self.choices.assoc && self.choices.formats.is_empty() {
-            self.choices.formats = engine::associations::offered();
+            self.choices.formats = engine::associations::every();
         }
     }
 
@@ -324,10 +324,7 @@ impl Setup {
 
     fn pick_all(&mut self, on: bool) {
         self.choices.formats = if on {
-            engine::associations::file_types()
-                .into_iter()
-                .map(|kind| kind.extension)
-                .collect()
+            engine::associations::every()
         } else {
             Default::default()
         };
@@ -549,13 +546,13 @@ mod tests {
         setup.pick(".rar");
         assert!(!setup.choices.formats.contains(".rar"));
         assert!(setup.choices.assoc);
-        setup.pick(".iso");
-        assert!(setup.choices.formats.contains(".iso"));
+        setup.pick(".rar");
+        assert!(setup.choices.formats.contains(".rar"));
 
         setup.pick_all(false);
         assert!(!setup.choices.assoc);
         setup.toggle(|choices| &mut choices.assoc);
-        assert_eq!(setup.choices.formats, engine::associations::offered());
+        assert_eq!(setup.choices.formats, engine::associations::every());
 
         setup.back();
         assert_eq!(setup.screen, Screen::Options);

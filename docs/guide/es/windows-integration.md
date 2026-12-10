@@ -48,7 +48,7 @@ marcadas en **Elegir formatos**. Salvo que las cambies, van todas estas:
 | `.bz2`, `.tbz2`, `.tbz` | BZ2 y TAR.BZ2 |
 | `.zst`, `.tzst` | ZST y TAR.ZST |
 | `.cpio`, `.cab`, `.lzh`, `.lha` | CPIO, CAB y LZH, de solo lectura |
-| `.iso` | Imágenes de disco ISO, solo si las marcas |
+| `.iso` | Imágenes de disco ISO |
 
 Windows se fija solo en la última extensión, así que para él `copia.tar.xz` es
 un fichero `.xz`; Arca lee el nombre completo y lo abre como TAR.XZ.
@@ -60,9 +60,10 @@ Configuración. El instalador hace una excepción: mientras `.zip` esté marcado
 Arca** en el Explorador, y se lo devuelve a quien lo tuviera antes al
 desinstalar Arca.
 
-Las imágenes de disco vienen desactivadas, porque el Explorador ya las monta.
-Marca `.iso` en **Elegir formatos**, abre el instalador con `--iso` o, en la
-instalación de desarrollo, ejecuta `windows\install.ps1 -Iso`.
+Las imágenes de disco también vienen marcadas. Arca solo se añade a **Abrir
+con**, así que un doble clic en una `.iso` la sigue montando el Explorador. La
+instalación de desarrollo, `windows\install.ps1`, las deja fuera salvo que
+pases `-Iso`.
 
 Al desmarcar una extensión, se retira la que registró una instalación anterior.
 Las actualizaciones recuerdan lo que dejaste fuera: el instalador guarda esa
