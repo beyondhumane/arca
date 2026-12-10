@@ -90,6 +90,30 @@ fn not_a_stream(format: Format) -> Error {
     Error::Unsupported(format!("{} is not a compressed stream", format.label()))
 }
 
+fn read_up_to(source: &mut impl Read, buf: &mut [u8]) -> io::Result<usize> {
+    let mut got = 0;
+    while got < buf.len() {
+        match source.read(&mut buf[got..]) {
+            Ok(0) => break,
+            Ok(n) => got += n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(got)
+}
+
+fn describe(codec: &str, e: io::Error) -> io::Error {
+    match e.kind() {
+        io::ErrorKind::UnexpectedEof => io::Error::new(
+            io::ErrorKind::UnexpectedEof,
+            format!("the {codec} stream is truncated"),
+        ),
+        io::ErrorKind::Interrupted => e,
+        kind => io::Error::new(kind, format!("corrupt {codec} data: {e}")),
+    }
+}
+
 /// Whether `format` is one of the streams this crate reads and writes, on
 /// its own or around a TAR.
 pub fn handles(format: Format) -> bool {
@@ -217,15 +241,9 @@ pub fn identify(path: &Path) -> Option<Format> {
         return named;
     };
     let mut magic = [0u8; 32];
-    let mut got = 0;
-    while got < magic.len() {
-        match file.read(&mut magic[got..]) {
-            Ok(0) => break,
-            Ok(n) => got += n,
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-            Err(_) => return named,
-        }
-    }
+    let Ok(got) = read_up_to(&mut file, &mut magic) else {
+        return named;
+    };
     let Some(found) = Codec::sniff(&magic[..got]) else {
         return named.or_else(|| Format::sniff(&magic[..got]));
     };
@@ -239,15 +257,9 @@ pub fn identify(path: &Path) -> Option<Format> {
         return Some(fallback);
     };
     let mut block = [0u8; 512];
-    let mut filled = 0;
-    while filled < block.len() {
-        match decoder.read(&mut block[filled..]) {
-            Ok(0) => break,
-            Ok(n) => filled += n,
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-            Err(_) => return Some(fallback),
-        }
-    }
+    let Ok(filled) = read_up_to(&mut decoder, &mut block) else {
+        return Some(fallback);
+    };
     let empty_tar = named == Some(found.tar())
         && filled == block.len()
         && block.iter().all(|&b| b == 0)

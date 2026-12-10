@@ -239,6 +239,43 @@ fn bzip2_streams_join_and_reject_garbage() {
 }
 
 #[test]
+fn a_short_or_foreign_header_says_which_it_is() {
+    let says = |result: Result<()>| result.unwrap_err().to_string();
+    for (bytes, expected) in [
+        (&b""[..], "bzip2: the stream is truncated"),
+        (b"BZ", "bzip2: the stream is truncated"),
+        (b"BZh9", "bzip2: the stream is truncated"),
+        (
+            b"BZh0\x31\x41\x59\x26\x53\x59",
+            "bzip2: the stream header is missing or damaged",
+        ),
+        (
+            b"PK\x03\x04",
+            "bzip2: the stream header is missing or damaged",
+        ),
+    ] {
+        let got = says(bz2::check_header(&mut &bytes[..]));
+        assert!(got.contains(expected), "{bytes:?}: {got}");
+    }
+    for (bytes, expected) in [
+        (&b""[..], "gzip: the stream header is missing or damaged"),
+        (b"\x1f", "gzip: the stream is truncated"),
+        (b"\x1f\x8b\x08\x00", "gzip: the stream is truncated"),
+        (
+            b"\x1f\x8b\x07\x00\x00\x00\x00\x00\x00\x03",
+            "gzip: the stream header is missing or damaged",
+        ),
+        (
+            b"PK\x03\x04",
+            "gzip: the stream header is missing or damaged",
+        ),
+    ] {
+        let got = says(gz::check_header(&mut &bytes[..]));
+        assert!(got.contains(expected), "{bytes:?}: {got}");
+    }
+}
+
+#[test]
 fn bzip2_truncation_and_damage_fail_without_panicking() {
     let room = Room::new("bz2-damage");
     let data = sample(20_000);
