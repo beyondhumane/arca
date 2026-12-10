@@ -1,7 +1,7 @@
 //! The compressed tarballs of a DEB and the compressed CPIO payload of an
 //! RPM: a range of the file, decoded on the way.
 
-use crate::{Range, BUF};
+use crate::{Exact, BUF};
 use arca_core::{Error, Format, Result};
 use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom};
@@ -55,10 +55,7 @@ pub(crate) fn magic(file: &mut (impl Read + Seek), start: u64, len: u64) -> Resu
 pub(crate) fn open(path: &Path, spec: &Spec) -> Result<Box<dyn Read + Send>> {
     let mut file = File::open(path)?;
     file.seek(SeekFrom::Start(spec.start))?;
-    let raw = Range {
-        inner: BufReader::with_capacity(BUF, file),
-        left: spec.len,
-    };
+    let raw = Exact::unnamed(BufReader::with_capacity(BUF, file), spec.len);
     Ok(match spec.codec {
         Codec::None => Box::new(raw),
         Codec::Gzip => Box::new(flate2::read::MultiGzDecoder::new(raw)),
