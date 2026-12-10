@@ -164,13 +164,13 @@ impl Level {
         u32::from(self.0)
     }
 
-    /// El nivel equivalente en libdeflate, que tiene doce en vez de nueve.
+    /// The equivalent level in libdeflate, which has twelve instead of nine.
     ///
-    /// No son los mismos numeros que zlib aunque lo parezcan: medido sobre 327
-    /// MB de datos reales, el 6 de libdeflate iguala en tamano al 9 de zlib y
-    /// tarda un tercio. El 12 no tiene equivalente ahi -- es mas pequeno que
-    /// cualquier cosa que zlib sepa hacer -- y por eso es el maximo: quien pide
-    /// el maximo esta pidiendo tamano y sabe que va a esperar.
+    /// They are not zlib's numbers even if they look it: measured on 327 MB of
+    /// real data, libdeflate's 6 matches zlib's 9 in size and takes a third of
+    /// the time. Its 12 has no zlib equivalent -- it is smaller than anything
+    /// zlib can do -- and so it is the maximum: whoever asks for the maximum is
+    /// asking for size and knows they will wait.
     pub fn to_libdeflate(self) -> i32 {
         [0, 1, 2, 3, 4, 5, 6, 8, 10, 12][usize::from(self.0)]
     }
@@ -431,6 +431,13 @@ fn wall_to_dos(ts: i64) -> (u16, u16) {
         | ((((rest % 3600) / 60) as u16) << 5)
         | (((rest % 60) / 2) as u16);
     (date, time)
+}
+
+fn parent_or_current(path: &std::path::Path) -> &std::path::Path {
+    match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => std::path::Path::new("."),
+    }
 }
 
 pub fn safe_name(name: &str) -> Result<std::path::PathBuf> {

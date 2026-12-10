@@ -5,7 +5,7 @@
 //! the real ones once the whole set is there.
 
 use crate::extraction::claim_key;
-use crate::{Error, Result};
+use crate::{parent_or_current, Error, Result};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -26,9 +26,7 @@ pub fn part_path(base: &Path, index: u32) -> PathBuf {
 }
 
 fn staged_part(base: &Path, index: u32) -> PathBuf {
-    let mut name = part_path(base, index).into_os_string();
-    name.push(STAGED);
-    PathBuf::from(name)
+    with_suffix(&part_path(base, index), STAGED)
 }
 
 fn staged_single(out: &Path) -> PathBuf {
@@ -68,10 +66,6 @@ pub fn whole_name(path: &Path) -> PathBuf {
     split_part(path).map_or_else(|| path.to_path_buf(), |(base, _)| base)
 }
 
-fn broken(message: String) -> Error {
-    Error::Format(message)
-}
-
 /// The files beside `base` named like its parts with `suffix` after the
 /// number, `base.NNN` or `base.NNN.arca-new`, as numbers and the names they
 /// have on disk, in order. Names are compared the way the file system
@@ -85,12 +79,8 @@ fn numbered(base: &Path, suffix: &str) -> io::Result<Vec<(u32, PathBuf)>> {
     let folded = |text: &str| claim_key(Path::new(text)).to_string_lossy().into_owned();
     let prefix = folded(&format!("{name}."));
     let suffix = folded(suffix);
-    let dir = match base.parent() {
-        Some(dir) if !dir.as_os_str().is_empty() => dir.to_path_buf(),
-        _ => PathBuf::from("."),
-    };
     let mut found = Vec::new();
-    for entry in fs::read_dir(&dir)? {
+    for entry in fs::read_dir(parent_or_current(base))? {
         let file_name = entry?.file_name();
         let Some(text) = file_name.to_str() else {
             continue;
@@ -115,8 +105,8 @@ fn numbered(base: &Path, suffix: &str) -> io::Result<Vec<(u32, PathBuf)>> {
 /// them have to be there, numbered from 1 without gaps, each one but the last
 /// exactly as long as the first and the last no longer than that.
 pub fn parts_of(path: &Path) -> Result<Vec<(PathBuf, u64)>> {
-    let (base, opened) =
-        split_part(path).ok_or_else(|| broken(format!("'{}' is not a part", path.display())))?;
+    let (base, opened) = split_part(path)
+        .ok_or_else(|| Error::Format(format!("'{}' is not a part", path.display())))?;
     let found = numbered(&base, "")?;
     if found.last().is_some_and(|(index, _)| *index > MAX_PARTS) {
         return Err(Error::Limit(format!(
@@ -128,7 +118,7 @@ pub fn parts_of(path: &Path) -> Result<Vec<(PathBuf, u64)>> {
     for (at, (index, path)) in found.iter().enumerate() {
         let expected = at as u32 + 1;
         if *index != expected {
-            return Err(broken(format!(
+            return Err(Error::Format(format!(
                 "part '{}' of the split archive is missing",
                 part_path(&base, expected).display()
             )));
@@ -138,7 +128,7 @@ pub fn parts_of(path: &Path) -> Result<Vec<(PathBuf, u64)>> {
     }
     let found: Vec<u32> = found.into_iter().map(|(index, _)| index).collect();
     if found.last().is_none_or(|last| opened > *last) {
-        return Err(broken(format!(
+        return Err(Error::Format(format!(
             "part '{}' of the split archive is missing",
             part_path(&base, found.len() as u32 + 1).display()
         )));
@@ -152,7 +142,7 @@ pub fn parts_of(path: &Path) -> Result<Vec<(PathBuf, u64)>> {
             last > 0 && (*size == 0 || *size > first)
         };
         if short || (first == 0 && last > 0) {
-            return Err(broken(format!(
+            return Err(Error::Format(format!(
                 "part '{}' of the split archive has the wrong size: {size} bytes, \
                  where every part but the last has {first}",
                 path.display()
@@ -670,16 +660,12 @@ pub fn staged_new<T>(
     write: impl FnOnce(&Path) -> Result<T>,
 ) -> Result<T> {
     refuse_existing(source, out)?;
-    let parent = match out.parent() {
-        Some(p) if !p.as_os_str().is_empty() => p,
-        _ => Path::new("."),
-    };
     // tempfile's own files are 0600 on Unix and the move keeps that, so the
     // file is made the way File::create would, with the umask's permissions.
     let temp = tempfile::Builder::new()
         .prefix(".arca-")
         .suffix(".part")
-        .make_in(parent, |path| {
+        .make_in(parent_or_current(out), |path| {
             OpenOptions::new().write(true).create_new(true).open(path)
         })?
         .into_temp_path();

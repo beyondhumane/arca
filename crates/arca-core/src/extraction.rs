@@ -1,4 +1,4 @@
-use crate::{safe_name, Error, Result};
+use crate::{parent_or_current, safe_name, Error, Result};
 use cap_fs_ext::DirExt;
 use cap_std::fs::{Dir, File, OpenOptions};
 use std::collections::{HashMap, HashSet};
@@ -452,15 +452,10 @@ pub fn write_staged(
     target: &Path,
     fill: impl FnOnce(&mut std::fs::File) -> Result<u64>,
 ) -> Result<u64> {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
     let dir = target.parent().unwrap_or(Path::new("."));
     let mut opened = None;
     for _ in 0..10_000 {
-        let temp = dir.join(format!(
-            ".arca-{}-{}.tmp",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
+        let temp = dir.join(temp_name());
         match std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -685,13 +680,9 @@ impl OwnOutput {
         let name = out.file_name().unwrap_or_default().to_os_string();
         let mut staged = name.clone();
         staged.push(".arca-new");
-        let parent = match out.parent() {
-            Some(p) if !p.as_os_str().is_empty() => p,
-            _ => Path::new("."),
-        };
         Self {
             names: vec![name, staged],
-            dir: std::fs::canonicalize(parent).ok(),
+            dir: std::fs::canonicalize(parent_or_current(out)).ok(),
         }
     }
 
@@ -709,11 +700,7 @@ impl OwnOutput {
         if !part && !self.names.iter().any(|n| claim_key(Path::new(n)) == key) {
             return false;
         }
-        let parent = match path.parent() {
-            Some(p) if !p.as_os_str().is_empty() => p,
-            _ => Path::new("."),
-        };
-        match (&self.dir, std::fs::canonicalize(parent)) {
+        match (&self.dir, std::fs::canonicalize(parent_or_current(path))) {
             (Some(dir), Ok(found)) => *dir == found,
             _ => false,
         }
@@ -723,6 +710,7 @@ impl OwnOutput {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn an_archive_written_into_its_own_input_does_not_take_itself_in() {
@@ -739,7 +727,6 @@ mod tests {
         assert!(!own.is_own(&room.path().join("sub/pack.zip.0001")));
         assert!(!own.is_own(&room.path().join("pack.zip.001")));
     }
-    use std::fs;
 
     fn room() -> tempfile::TempDir {
         tempfile::tempdir_in(fs::canonicalize(std::env::temp_dir()).unwrap()).unwrap()
@@ -1006,13 +993,7 @@ mod tests {
         let outside = room.path().join("outside");
         fs::create_dir(&path).unwrap();
         fs::create_dir(&outside).unwrap();
-        let result = std::process::Command::new("cmd")
-            .args(["/C", "mklink", "/J"])
-            .arg(path.join("child"))
-            .arg(&outside)
-            .output()
-            .unwrap();
-        assert!(result.status.success(), "{result:?}");
+        junction(&path.join("child"), &outside);
         let mut dest = Destination::new(&path);
         for is_dir in [true, false] {
             assert!(dest
