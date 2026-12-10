@@ -1,22 +1,6 @@
-use std::process::{Command, Output};
+mod common;
 
-fn run(args: &[&std::ffi::OsStr]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_arca"))
-        .args(args)
-        .output()
-        .unwrap()
-}
-
-fn crc32(data: &[u8]) -> u32 {
-    let mut crc = !0u32;
-    for byte in data {
-        crc ^= u32::from(*byte);
-        for _ in 0..8 {
-            crc = (crc >> 1) ^ (0xEDB8_8320 & (crc & 1).wrapping_neg());
-        }
-    }
-    !crc
-}
+use common::{crc32, run, text};
 
 fn commented_zip(name: &str, data: &[u8], entry_comment: &[u8], comment: &[u8]) -> Vec<u8> {
     let crc = crc32(data);
@@ -83,13 +67,6 @@ fn list_shows_comments_on_stderr_without_terminal_escapes() {
     assert!(stderr.contains("  first line\n"), "{stderr}");
     assert!(stderr.contains("second \u{FFFD}[31mline"), "{stderr}");
     assert!(!stderr.contains('\x1b'), "an escape reached the terminal");
-}
-
-fn text(out: &Output) -> (String, String) {
-    (
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    )
 }
 
 #[test]

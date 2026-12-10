@@ -46,7 +46,8 @@ fn no_entry(name: &str) -> Error {
 fn show(r: &Request) -> Result<()> {
     let archive = &r.archive;
     let entry = r.entry.as_deref();
-    let comment = match detect_archive(archive)?.container() {
+    let format = detect_archive(archive)?;
+    let comment = match format.container() {
         Container::Zip => {
             let a = ZipArchive::open(arca_core::volumes::open(archive)?)?;
             match entry {
@@ -75,7 +76,6 @@ fn show(r: &Request) -> Result<()> {
         | Container::TarXz
         | Container::TarBz2
         | Container::TarZst => {
-            let format = detect_archive(archive)?;
             let mut reader = TarReader::new(tar_source(archive, format)?);
             let mut found = None;
             let mut lines = Vec::new();
@@ -84,12 +84,8 @@ fn show(r: &Request) -> Result<()> {
                     if same(&e.entry.name, name) {
                         found = Some(e.comment.clone());
                     }
-                } else if let Some(c) = &e.comment {
-                    lines.push(format!(
-                        "{}: {}",
-                        printable(&e.entry.name).replace('\n', " "),
-                        printable(c).replace('\n', " ")
-                    ));
+                } else if let Some(line) = tar_comment(&e) {
+                    lines.push(line);
                 }
                 reader.skip_data(&e)?;
             }
@@ -164,11 +160,16 @@ pub(crate) fn notes_for_rar(
 }
 
 pub(crate) fn note_for_tar(e: &arca_tar::TarEntry, notes: &mut Vec<String>) {
-    if let Some(c) = &e.comment {
-        notes.push(format!(
-            "comment on {}: {}",
-            printable(&e.entry.name).replace('\n', " "),
-            printable(c).replace('\n', " ")
-        ));
+    if let Some(line) = tar_comment(e) {
+        notes.push(format!("comment on {line}"));
     }
+}
+
+fn tar_comment(e: &arca_tar::TarEntry) -> Option<String> {
+    let c = e.comment.as_ref()?;
+    Some(format!(
+        "{}: {}",
+        printable(&e.entry.name).replace('\n', " "),
+        printable(c).replace('\n', " ")
+    ))
 }

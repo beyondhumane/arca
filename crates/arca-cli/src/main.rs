@@ -1,3 +1,4 @@
+use arca_compare::tar_source;
 use arca_core::extraction::{Conflict, Destination};
 use arca_core::{Codec, Container, Error, Format, Level, Result};
 use arca_tar::{TarReader, TarWriter};
@@ -6,7 +7,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 use rayon::prelude::*;
 use std::collections::HashSet;
 use std::fs::{self, File};
-use std::io::{self, BufReader, BufWriter, Read, Write};
+use std::io::{self, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -379,20 +380,6 @@ fn split_is_read_only() -> Error {
     Error::Unsupported(
         "a split archive is read-only: extract it and create it again to change it".into(),
     )
-}
-
-fn tar_source(archive: &Path, format_kind: Format) -> Result<Box<dyn Read>> {
-    Ok(match format_kind {
-        f if arca_stream::handles(f) => arca_stream::open(archive, f)?,
-        _ => {
-            let f = BufReader::with_capacity(BUF, arca_core::volumes::open(archive)?);
-            if format_kind == Format::TarGz {
-                Box::new(flate2::read::MultiGzDecoder::new(f))
-            } else {
-                Box::new(f)
-            }
-        }
-    })
 }
 
 fn stream_codec(format_kind: Format) -> Option<(CodecArg, &'static str)> {
