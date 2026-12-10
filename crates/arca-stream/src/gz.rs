@@ -18,15 +18,7 @@ pub(crate) fn is_magic(bytes: &[u8]) -> bool {
 
 pub(crate) fn check_header<R: Read>(source: &mut R) -> Result<()> {
     let mut magic = [0u8; HEADER];
-    let mut got = 0;
-    while got < magic.len() {
-        match source.read(&mut magic[got..]) {
-            Ok(0) => break,
-            Ok(n) => got += n,
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-            Err(e) => return Err(e.into()),
-        }
-    }
+    let got = crate::read_up_to(source, &mut magic)?;
     if is_magic(&magic[..got]) {
         Ok(())
     } else if got > 0 && got < magic.len() && MAGIC.starts_with(&magic[..got.min(MAGIC.len())]) {
@@ -35,16 +27,6 @@ pub(crate) fn check_header<R: Read>(source: &mut R) -> Result<()> {
         Err(Error::Format(
             "gzip: the stream header is missing or damaged".into(),
         ))
-    }
-}
-
-fn describe(e: io::Error) -> io::Error {
-    match e.kind() {
-        io::ErrorKind::UnexpectedEof => {
-            io::Error::new(io::ErrorKind::UnexpectedEof, "the gzip stream is truncated")
-        }
-        io::ErrorKind::Interrupted => e,
-        kind => io::Error::new(kind, format!("corrupt gzip data: {e}")),
     }
 }
 
@@ -61,7 +43,7 @@ pub(crate) fn decoder<R: BufRead>(source: R) -> Decoder<R> {
 
 impl<R: BufRead> Read for Decoder<R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        self.0.read(buf).map_err(describe)
+        self.0.read(buf).map_err(|e| crate::describe("gzip", e))
     }
 }
 
