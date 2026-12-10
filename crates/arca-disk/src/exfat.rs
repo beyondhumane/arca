@@ -2,7 +2,7 @@ use arca_core::{dos_to_unix, Error, Result};
 use std::collections::{HashMap, HashSet};
 
 use crate::device::{le16, le32, le64, Volume};
-use crate::fs::{self, Chains, Cycle, Kind, Listing, Member, Run, Runs, MAX_DEPTH};
+use crate::fs::{self, Chains, Cycle, Listing, Member, Run, Runs, MAX_DEPTH};
 
 const MAX_DIRECTORY_BYTES: u64 = 256 * 1024 * 1024;
 const PAGE: u64 = 64 * 1024;
@@ -340,11 +340,7 @@ pub(crate) fn list(
             entry.accessed = item.accessed;
             entry.attributes = item.attributes;
             if item.is_dir {
-                listing.push(Member {
-                    entry,
-                    kind: Kind::Dir,
-                    runs: Vec::new(),
-                })?;
+                listing.push(Member::dir(entry))?;
                 if depth + 1 >= MAX_DEPTH || !seen.insert(item.first) {
                     skipped += 1;
                     continue;
@@ -363,11 +359,7 @@ pub(crate) fn list(
             if data.iter().map(Run::len).sum::<u64>() == stored {
                 runs.add(&mut data, Run::Zero(item.size - stored))?;
             }
-            listing.push(Member {
-                entry,
-                kind: Kind::File,
-                runs: data,
-            })?;
+            listing.push(Member::file(entry, data))?;
         }
     }
     table.chains.notices(&mut listing.notices);

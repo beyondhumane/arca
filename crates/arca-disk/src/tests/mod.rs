@@ -183,6 +183,20 @@ fn fixed_and_dynamic_vhds_hold_the_same_disk() {
 }
 
 #[test]
+fn a_vhd_footer_or_header_that_fails_its_checksum_is_refused() {
+    let disk = mbr(&[(0x0e, &sample_fat(12))], None);
+    let mut fixed = vhd_fixed(&disk);
+    let footer = fixed.len() - 512;
+    fixed[footer + 100] ^= 1;
+    let (_dir, a) = open(Format::Vhd, &fixed);
+    assert!(matches!(a, Err(Error::Format(m)) if m.contains("no valid VHD footer")));
+    let mut dynamic = vhd_dynamic(&disk);
+    dynamic[512 + 100] ^= 1;
+    let (_dir, a) = open(Format::Vhd, &dynamic);
+    assert!(matches!(a, Err(Error::Format(m)) if m.contains("header is damaged")));
+}
+
+#[test]
 fn a_dynamic_vhd_reads_unallocated_blocks_as_zeros() {
     let mut disk = vec![0u8; 64 * 1024];
     disk[40_000] = 9;
@@ -261,6 +275,35 @@ fn an_mbr_that_lists_nothing_falls_back_to_a_raw_image() {
     let a = a.unwrap();
     assert_eq!(names(&a), ["disk.img"]);
     assert!(a.notices().iter().any(|n| n.contains("GPT are damaged")));
+}
+
+#[test]
+fn a_partition_whose_file_system_fails_is_a_raw_image() {
+    let cut_fat = sample_fat(12)[..512].to_vec();
+    let mut iso_512 = vec![0u8; 18 * 2048];
+    for (sector, kind) in [(16, 1u8), (17, 255)] {
+        let d = &mut iso_512[sector * 2048..];
+        d[0] = kind;
+        d[1..6].copy_from_slice(b"CD001");
+        d[128..130].copy_from_slice(&512u16.to_le_bytes());
+    }
+    let image = mbr(&[(0x01, &cut_fat), (0x83, &iso_512)], None);
+    let (_dir, a) = open(Format::Img, &image);
+    let a = a.unwrap();
+    assert_eq!(names(&a), ["0.img", "1.img"]);
+    assert_eq!(read(&a, "0.img"), cut_fat);
+    assert_eq!(read(&a, "1.img"), iso_512);
+    let notices = a.notices();
+    assert!(
+        notices[0].starts_with("partition 0 holds a damaged FAT file system (")
+            && notices[0].ends_with("); it is listed as a raw image"),
+        "{notices:?}"
+    );
+    assert!(
+        notices[1].starts_with("partition 1 holds a ISO 9660 file system Arca cannot read here (")
+            && notices[1].ends_with("); it is listed as a raw image"),
+        "{notices:?}"
+    );
 }
 
 #[test]
