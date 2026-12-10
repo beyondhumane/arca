@@ -44,7 +44,6 @@ struct Walk<'a> {
     files: u64,
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn create(
     out: &Path,
     inputs: &[PathBuf],
@@ -193,6 +192,14 @@ impl Walk<'_> {
         Ok(())
     }
 
+    fn long_name(&self, len: usize, path: &Path) -> Error {
+        Error::Limit(format!(
+            "RAR member name of {len} bytes exceeds {} bytes: '{}'",
+            self.bounds.max_name_bytes,
+            path.display()
+        ))
+    }
+
     fn enumerate(&self, dir: &Path) -> Result<Vec<OsString>> {
         let mut children = Vec::new();
         for entry in fs::read_dir(dir)? {
@@ -200,12 +207,7 @@ impl Walk<'_> {
             self.reserve(children.len())?;
             let child = entry.file_name();
             if child.len() > self.bounds.max_name_bytes {
-                return Err(Error::Limit(format!(
-                    "RAR member name of {} bytes exceeds {} bytes: '{}'",
-                    child.len(),
-                    self.bounds.max_name_bytes,
-                    dir.join(&child).display()
-                )));
+                return Err(self.long_name(child.len(), &dir.join(&child)));
             }
             children.push(child);
         }
@@ -241,12 +243,7 @@ impl Walk<'_> {
         }
         let name = member_name(path, path.strip_prefix(base).unwrap_or(path))?;
         if name.len() > self.bounds.max_name_bytes {
-            return Err(Error::Limit(format!(
-                "RAR member name of {} bytes exceeds {} bytes: '{}'",
-                name.len(),
-                self.bounds.max_name_bytes,
-                path.display()
-            )));
+            return Err(self.long_name(name.len(), path));
         }
         if !name.is_empty() {
             if !self.names.insert(name.to_lowercase()) {

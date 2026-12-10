@@ -1,32 +1,8 @@
+mod common;
+
+use common::{fail, ok, run_in};
 use std::fs;
 use std::path::Path;
-use std::process::{Command, Output};
-
-fn run(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_arca"))
-        .current_dir(dir)
-        .args(args)
-        .output()
-        .unwrap()
-}
-
-fn ok(dir: &Path, args: &[&str]) -> String {
-    let output = run(dir, args);
-    assert!(
-        output.status.success(),
-        "{args:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8(output.stdout).unwrap()
-}
-
-fn fail(dir: &Path, args: &[&str]) -> String {
-    let output = run(dir, args);
-    assert_eq!(output.status.code(), Some(1), "{args:?}: {output:?}");
-    let error = String::from_utf8(output.stderr).unwrap();
-    assert!(!error.contains("panicked"), "{error}");
-    error
-}
 
 fn corpus(root: &Path) -> Vec<u8> {
     let big: Vec<u8> = (0..60_000u32)
@@ -152,7 +128,7 @@ fn sizes_formats_and_changes_that_cannot_work_are_refused() {
     let dir = temp.path();
     corpus(dir);
     for bad in ["0", "12x", "-3k", "k"] {
-        let output = run(dir, &["create", "a.zip", "src", "-v", bad]);
+        let output = run_in(dir, &["create", "a.zip", "src", "-v", bad]);
         assert_eq!(output.status.code(), Some(2), "{bad}: {output:?}");
     }
     let error = fail(dir, &["create", "a.zip", "src", "-v", "1"]);
