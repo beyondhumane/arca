@@ -1,4 +1,4 @@
-use super::{create_limits, Conflict, Progress, RarArchive};
+use super::{create_limits as limits, Conflict, Progress, RarArchive};
 use arca_core::{Entry, Error, Method, Result};
 use rars::{ArchiveMemberDetail, ArchiveReadOptions, ReadCancellation};
 use std::cell::RefCell;
@@ -11,8 +11,7 @@ use std::sync::mpsc::{channel, RecvTimeoutError};
 use std::time::{Duration, UNIX_EPOCH};
 
 const MIB: u64 = 1024 * 1024;
-const MAX_MEMBER: u64 = 4 * 1024 * MIB;
-const MAX_TOTAL: u64 = 16 * 1024 * MIB;
+pub(super) const MAX_HEADERS: u64 = limits::MAX_ENTRIES as u64;
 const PREVIEW_LIMIT: u64 = 64 * MIB;
 
 pub(super) fn options<'a>(
@@ -21,13 +20,13 @@ pub(super) fn options<'a>(
 ) -> ArchiveReadOptions<'a> {
     ArchiveReadOptions::with_optional_password(password.map(str::as_bytes))
         .with_cancellation(token)
-        .with_max_header_count(100_000)
-        .with_max_header_bytes(64 * MIB)
+        .with_max_header_count(MAX_HEADERS)
+        .with_max_header_bytes(limits::MAX_HEADER_BYTES)
         .with_rar50_dictionary_size_limit(256 * MIB)
-        .with_rar50_buffered_decode_limit(create_limits::MAX_FILTERED_MEMBER_BYTES)
+        .with_rar50_buffered_decode_limit(limits::MAX_FILTERED_MEMBER_BYTES)
         .with_max_reader_workspace_bytes(512 * MIB)
-        .with_max_member_output_bytes(MAX_MEMBER)
-        .with_max_total_output_bytes(MAX_TOTAL)
+        .with_max_member_output_bytes(limits::MAX_MEMBER_BYTES)
+        .with_max_total_output_bytes(limits::MAX_TOTAL_BYTES)
 }
 
 pub(super) fn error(error: rars::Error) -> Error {
@@ -131,12 +130,12 @@ pub(super) fn open(
             if !meta.is_directory {
                 files.insert(normalized);
             }
-            if meta.unpacked_size > MAX_MEMBER {
+            if meta.unpacked_size > limits::MAX_MEMBER_BYTES {
                 return Err(Error::Limit(format!("RAR member '{name}' exceeds 4 GiB")));
             }
             total = total
                 .checked_add(meta.unpacked_size)
-                .filter(|n| *n <= MAX_TOTAL)
+                .filter(|n| *n <= limits::MAX_TOTAL_BYTES)
                 .ok_or_else(|| Error::Limit("RAR output exceeds 16 GiB".into()))?;
             let crc32 = match member.detail {
                 ArchiveMemberDetail::Rar15To40 { crc32, .. } => Some(crc32),
@@ -178,23 +177,28 @@ pub(super) fn open(
                 aes_strength: None,
             });
         }
-        for name in &names {
-            let mut parent = Path::new(name).parent();
-            while let Some(path) = parent {
-                if files.contains(path.to_string_lossy().as_ref()) {
-                    return Err(Error::Format(format!(
-                        "RAR file/directory collision: '{name}'"
-                    )));
-                }
-                parent = path.parent();
-            }
-        }
+        refuse_collisions(&names, &files)?;
         Ok(RarArchive {
             inner,
             entries,
             modes,
         })
     })
+}
+
+pub(super) fn refuse_collisions(names: &HashSet<String>, files: &HashSet<String>) -> Result<()> {
+    for name in names {
+        let mut parent = Path::new(name).parent();
+        while let Some(path) = parent {
+            if files.contains(path.to_string_lossy().as_ref()) {
+                return Err(Error::Format(format!(
+                    "RAR file/directory collision: '{name}'"
+                )));
+            }
+            parent = path.parent();
+        }
+    }
+    Ok(())
 }
 
 const MAX_COMMENT: u64 = 1 << 20;

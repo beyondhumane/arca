@@ -2,15 +2,13 @@ use arca_core::{Error, Level, Result};
 use std::sync::Arc;
 
 #[cfg(feature = "rar")]
-use super::{create_limits as limits, reader, writer};
+use super::{reader, writer};
 #[cfg(feature = "rar")]
 use rars::rar50::{
     write_streaming_archive_with_progress, ArchiveEntry, ArchiveExtras, FilterPolicy, WriterOptions,
 };
 #[cfg(feature = "rar")]
-use rars::{
-    ArchiveReader, ArchiveVersion, EntrySource, FeatureSet, ReadCancellation, WriterResources,
-};
+use rars::{ArchiveReader, ArchiveVersion, EntrySource, FeatureSet, ReadCancellation};
 
 /// Packs `members` into a new non-solid RAR5 archive held in memory, named
 /// `0`, `1`, ... in order, with the compressor [`super::create_rar`] uses.
@@ -36,11 +34,7 @@ pub fn pack_in_memory(members: &[Arc<[u8]>], level: Level) -> Result<Vec<u8>> {
         let options = WriterOptions::new(ArchiveVersion::Rar50, FeatureSet::store_only())
             .with_compression_level(writer::rar_level(level));
         let extras = ArchiveExtras::default().with_filter_policy(FilterPolicy::None);
-        let resources = WriterResources::new(limits::WRITER_MEMORY_BYTES)
-            .with_max_memory_bytes(limits::WRITER_MEMORY_BYTES)
-            .with_max_spool_bytes(limits::MAX_SPOOL_BYTES)
-            .with_max_spool_memory_bytes(writer::RESIDENT_SPOOL_BYTES)
-            .with_temp_dir(std::env::temp_dir());
+        let resources = writer::resources(std::env::temp_dir());
         let mut out = Vec::new();
         write_streaming_archive_with_progress(
             &entries, options, extras, &resources, None, &mut out,
@@ -51,9 +45,7 @@ pub fn pack_in_memory(members: &[Arc<[u8]>], level: Level) -> Result<Vec<u8>> {
     #[cfg(not(feature = "rar"))]
     {
         let _ = (members, level);
-        Err(Error::Unsupported(
-            "RAR creation is disabled in this build; rebuild with --features rar".into(),
-        ))
+        Err(super::disabled_writer())
     }
 }
 

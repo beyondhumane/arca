@@ -1,5 +1,5 @@
 use super::{
-    create_limits as limits, reader, volume_stem, CreateOptions, Progress, RarArchive, Source,
+    create_limits as limits, numbered_set, reader, CreateOptions, Progress, RarArchive, Source,
 };
 use arca_core::{Error, Format, Result};
 use rars::rar50::{
@@ -24,7 +24,15 @@ const RAR50_HOST_UNIX: u64 = 1;
 /// Compressed payloads kept in memory rather than in one temporary file per
 /// member, charged to `WRITER_MEMORY_BYTES`. A payload past 1 MiB, or one that
 /// no longer fits, goes to a file beside the output as before.
-pub(super) const RESIDENT_SPOOL_BYTES: u64 = 128 * 1024 * 1024;
+const RESIDENT_SPOOL_BYTES: u64 = 128 * 1024 * 1024;
+
+pub(super) fn resources(temp_dir: impl Into<PathBuf>) -> WriterResources {
+    WriterResources::new(limits::WRITER_MEMORY_BYTES)
+        .with_max_memory_bytes(limits::WRITER_MEMORY_BYTES)
+        .with_max_spool_bytes(limits::MAX_SPOOL_BYTES)
+        .with_max_spool_memory_bytes(RESIDENT_SPOOL_BYTES)
+        .with_temp_dir(temp_dir)
+}
 
 /// What one source looked like when it was scanned. The opener compares the
 /// file against this every time the writer reopens it.
@@ -86,13 +94,9 @@ pub(super) fn create(
     let planned = plan(output, &parent, sources, options.volume.is_some(), progress)?;
     let total = planned.len();
     let reporter = Reporter::new(progress, total);
-    let resources = WriterResources::new(limits::WRITER_MEMORY_BYTES)
-        .with_max_memory_bytes(limits::WRITER_MEMORY_BYTES)
-        .with_max_spool_bytes(limits::MAX_SPOOL_BYTES)
-        .with_max_spool_memory_bytes(RESIDENT_SPOOL_BYTES)
+    let resources = resources(&parent)
         .with_max_prepared_header_bytes(limits::MAX_HEADER_BYTES)
         .with_max_preparation_bytes(limits::MAX_HEADER_BYTES)
-        .with_temp_dir(&parent)
         .with_cancellation(reporter.token.clone());
     let entries = entries(&planned, options.password)?;
     reporter.poll();
@@ -256,30 +260,10 @@ fn volume_names(output: &Path, count: usize) -> Vec<PathBuf> {
     if count == 1 {
         return vec![output.to_path_buf()];
     }
-    let name = output
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let stem = volume_stem(&name);
-    let width = count.to_string().len();
+    let set = numbered_set(output, count.to_string().len());
     (1..=count)
-        .map(|index| output.with_file_name(format!("{stem}.part{index:0width$}.rar")))
+        .map(|index| output.with_file_name(set.name(index)))
         .collect()
-}
-
-/// Whether `name` is a volume of the set whose stem is `stem`, in any width
-/// or case, so a new set can never be mixed with the volumes of an old one.
-fn is_volume_of(name: &str, stem: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
-    let Some((prefix, digits)) = lower
-        .strip_suffix(".rar")
-        .and_then(|rest| rest.rsplit_once(".part"))
-    else {
-        return false;
-    };
-    prefix.eq_ignore_ascii_case(stem)
-        && !digits.is_empty()
-        && digits.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// Receives the volumes of a set as the writer finishes them, each in a new
@@ -400,14 +384,12 @@ fn plan(
         return Err(exists(output));
     }
     if volumes {
-        let name = output
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let stem = volume_stem(&name);
+        // `index` matches a volume of the set in any width or case, so a new
+        // set can never be mixed with the volumes of an old one.
+        let set = numbered_set(output, 1);
         for found in fs::read_dir(parent)? {
             let found = found?;
-            if is_volume_of(&found.file_name().to_string_lossy(), stem) {
+            if set.index(&found.file_name().to_string_lossy()).is_some() {
                 return Err(exists(&found.path()));
             }
         }
@@ -481,17 +463,7 @@ fn plan(
             mode: unix_mode(&meta),
         });
     }
-    for name in &names {
-        let mut parent = Path::new(name).parent();
-        while let Some(path) = parent {
-            if files.contains(path.to_string_lossy().as_ref()) {
-                return Err(Error::Format(format!(
-                    "RAR file/directory collision: '{name}'"
-                )));
-            }
-            parent = path.parent();
-        }
-    }
+    reader::refuse_collisions(&names, &files)?;
     Ok(planned)
 }
 
