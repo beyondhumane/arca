@@ -239,10 +239,7 @@ mod tests {
             .into_iter()
             .map(|kind| (kind.extension, kind.progid))
             .collect();
-        let all = extensions(false)
-            .union(&extensions(true))
-            .cloned()
-            .collect();
+        let all = every();
         assert_eq!(open_with, expected);
         assert_eq!(capabilities, expected);
         assert_eq!(supported, all);

@@ -2,6 +2,7 @@ use crate::{
     app::{step_states, Setup, HEADER},
     assets,
     engine::{self, Choices, Mode},
+    i18n::Strings,
     theme::{self, hex, LINE, MUTED, SLATE, WHITE},
     ui::{self, Glyph},
 };
@@ -39,6 +40,38 @@ fn body(ui: &mut Ui, text: &str, size: f32, tint: u32) {
             .line_height(Some(size + 7.5))
             .color(hex(tint)),
     );
+}
+
+fn intro(ui: &mut Ui, title: &str, text: &str) {
+    heading(ui, title, 24.);
+    ui.add_space(4.);
+    body(ui, text, 14., SLATE);
+    ui.add_space(14.);
+}
+
+fn rule(ui: &mut Ui) {
+    let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.), egui::Sense::hover());
+    ui.painter().rect_filled(line, 0, hex(LINE));
+}
+
+fn form_area(area: Rect) -> Rect {
+    Rect::from_min_max(
+        pos2(area.left() + 64., area.top() + HEADER + 4.),
+        pos2(area.right() - 64., area.bottom()),
+    )
+}
+
+fn back_or_install(ui: &mut Ui, s: &Strings) -> Option<Action> {
+    row(ui, 12., |ui| {
+        let mut action = None;
+        if ui::secondary_button(ui, s.back, Some(Glyph::ChevronLeft)).clicked() {
+            action = Some(Action::Back);
+        }
+        if ui::primary_button(ui, s.install, None, true).clicked() {
+            action = Some(Action::Begin);
+        }
+        action
+    })
 }
 
 fn truncated(text: &str) -> String {
@@ -164,16 +197,9 @@ impl Setup {
 
     pub(crate) fn options(&self, ui: &mut Ui, area: Rect) -> Option<Action> {
         let s = self.lang.strings();
-        let area = Rect::from_min_max(
-            pos2(area.left() + 64., area.top() + HEADER + 4.),
-            pos2(area.right() - 64., area.bottom()),
-        );
-        column(ui, area, Align::Min, false, "options", |ui| {
+        column(ui, form_area(area), Align::Min, false, "options", |ui| {
             let mut action = None;
-            heading(ui, s.options_title, 24.);
-            ui.add_space(4.);
-            body(ui, s.options_body, 14., SLATE);
-            ui.add_space(14.);
+            intro(ui, s.options_title, s.options_body);
             ui::card().show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing.y = 12.;
@@ -204,9 +230,7 @@ impl Setup {
                         action = Some(chosen);
                     }
                 }
-                let (line, _) =
-                    ui.allocate_exact_size(vec2(ui.available_width(), 1.), egui::Sense::hover());
-                ui.painter().rect_filled(line, 0, hex(LINE));
+                rule(ui);
                 row(ui, 10., |ui| {
                     let (rect, _) = ui.allocate_exact_size(vec2(16., 16.), egui::Sense::hover());
                     ui::glyph(ui.painter(), rect, Glyph::Folder, hex(MUTED));
@@ -223,31 +247,16 @@ impl Setup {
                 });
             });
             ui.add_space(16.);
-            row(ui, 12., |ui| {
-                if ui::secondary_button(ui, s.back, Some(Glyph::ChevronLeft)).clicked() {
-                    action = Some(Action::Back);
-                }
-                if ui::primary_button(ui, s.install, None, true).clicked() {
-                    action = Some(Action::Begin);
-                }
-            });
-            action
+            back_or_install(ui, s).or(action)
         })
     }
 
     pub(crate) fn formats(&self, ui: &mut Ui, area: Rect) -> Option<Action> {
         const COLUMNS: usize = 6;
         let s = self.lang.strings();
-        let area = Rect::from_min_max(
-            pos2(area.left() + 64., area.top() + HEADER + 4.),
-            pos2(area.right() - 64., area.bottom()),
-        );
-        column(ui, area, Align::Min, false, "formats", |ui| {
+        column(ui, form_area(area), Align::Min, false, "formats", |ui| {
             let mut action = None;
-            heading(ui, s.formats_title, 24.);
-            ui.add_space(4.);
-            body(ui, s.formats_body, 14., SLATE);
-            ui.add_space(14.);
+            intro(ui, s.formats_title, s.formats_body);
             ui::card().show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing = vec2(0., 8.);
@@ -263,9 +272,7 @@ impl Setup {
                         }
                     });
                 }
-                let (rule, _) =
-                    ui.allocate_exact_size(vec2(ui.available_width(), 1.), egui::Sense::hover());
-                ui.painter().rect_filled(rule, 0, hex(LINE));
+                rule(ui);
                 row(ui, 16., |ui| {
                     if ui::link(ui, s.all_formats).clicked() {
                         action = Some(Action::AllFormats(true));
@@ -276,15 +283,7 @@ impl Setup {
                 });
             });
             ui.add_space(16.);
-            row(ui, 12., |ui| {
-                if ui::secondary_button(ui, s.back, Some(Glyph::ChevronLeft)).clicked() {
-                    action = Some(Action::Back);
-                }
-                if ui::primary_button(ui, s.install, None, true).clicked() {
-                    action = Some(Action::Begin);
-                }
-            });
-            action
+            back_or_install(ui, s).or(action)
         })
     }
 
@@ -376,10 +375,7 @@ impl Setup {
         column(ui, area, Align::Center, true, "failed", |ui| {
             ui.add(assets::image("mark-sm.svg").fit_to_exact_size(vec2(80., 50.5)));
             ui.add_space(16.);
-            heading(ui, title, 24.);
-            ui.add_space(4.);
-            body(ui, s.failed_hint, 14., SLATE);
-            ui.add_space(14.);
+            intro(ui, title, s.failed_hint);
             egui::Frame::new()
                 .fill(hex(WHITE))
                 .stroke(Stroke::new(1., hex(LINE)))

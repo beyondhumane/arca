@@ -13,7 +13,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use winreg::{enums::*, RegKey, RegValue};
+use winreg::{enums::*, types::ToRegValue, RegKey, RegValue};
 
 type Res<T> = Result<T, String>;
 
@@ -37,19 +37,26 @@ fn hkcu() -> RegKey {
 }
 
 fn set(path: &str, name: &str, value: &str) -> Res<()> {
-    let (key, _) = hkcu()
-        .create_subkey(path)
-        .map_err(ctx(format!("registry key {path}")))?;
-    key.set_value(name, &value)
-        .map_err(ctx(format!("registry value {path}\\{name}")))
+    write(path, name, &value)
 }
 
 fn set_dword(path: &str, name: &str, value: u32) -> Res<()> {
+    write(path, name, &value)
+}
+
+fn write(path: &str, name: &str, value: &impl ToRegValue) -> Res<()> {
     let (key, _) = hkcu()
         .create_subkey(path)
         .map_err(ctx(format!("registry key {path}")))?;
-    key.set_value(name, &value)
+    key.set_value(name, value)
         .map_err(ctx(format!("registry value {path}\\{name}")))
+}
+
+fn get(path: &str, name: &str) -> Option<String> {
+    hkcu()
+        .open_subkey(path)
+        .and_then(|key| key.get_value(name))
+        .ok()
 }
 
 fn delete_tree(path: &str) -> Res<()> {
@@ -117,17 +124,16 @@ fn write_env_path(key: &RegKey, text: &str) -> Res<()> {
 }
 
 pub fn add_to_path(dir: &Path) -> Res<()> {
-    let (key, current) = env_path()?;
-    let updated = path_with(&current, &dir.display().to_string());
-    if updated == current {
-        return Ok(());
-    }
-    write_env_path(&key, &updated)
+    change_path(dir, path_with)
 }
 
 pub fn remove_from_path(dir: &Path) -> Res<()> {
+    change_path(dir, path_without)
+}
+
+fn change_path(dir: &Path, change: fn(&str, &str) -> String) -> Res<()> {
     let (key, current) = env_path()?;
-    let updated = path_without(&current, &dir.display().to_string());
+    let updated = change(&current, &dir.display().to_string());
     if updated == current {
         return Ok(());
     }
@@ -157,6 +163,7 @@ pub fn windows_build() -> u32 {
         .and_then(|build| build.trim().parse().ok())
         .unwrap_or(0)
 }
+
 pub fn unregister_classic_menu() -> Res<()> {
     for kind in ["*", "Directory"] {
         delete_tree(&format!(
@@ -240,10 +247,7 @@ const ZIP_BEFORE: &str = r"Software\Classes\Arca.zip.previous";
 /// for this user: the machine-wide type, usually Windows' or another
 /// archiver's, stays as it is and comes back when Arca goes.
 fn own_zip() -> Res<()> {
-    let current = hkcu()
-        .open_subkey(ZIP_CLASS)
-        .and_then(|key| key.get_value::<String, _>(""))
-        .ok();
+    let current = get(ZIP_CLASS, "");
     if current.as_deref() != Some("Arca.zip") {
         delete_tree(ZIP_BEFORE)?;
         if let Some(before) = current.filter(|before| !before.is_empty()) {
@@ -272,17 +276,8 @@ fn own_zip() -> Res<()> {
 /// machine-wide type when this user had none of their own.
 fn give_back_zip() -> Res<()> {
     delete_tree(&format!(r"{ZIP_CLASS}\Arca.zip"))?;
-    let ours = hkcu()
-        .open_subkey(ZIP_CLASS)
-        .and_then(|key| key.get_value::<String, _>(""))
-        .is_ok_and(|current| current == "Arca.zip");
-    if ours {
-        let before = hkcu()
-            .open_subkey(ZIP_BEFORE)
-            .and_then(|key| key.get_value::<String, _>(""))
-            .ok()
-            .filter(|before| !before.is_empty());
-        match before {
+    if get(ZIP_CLASS, "").is_some_and(|current| current == "Arca.zip") {
+        match get(ZIP_BEFORE, "").filter(|before| !before.is_empty()) {
             Some(before) => set(ZIP_CLASS, "", &before)?,
             None => delete_value(ZIP_CLASS, "")?,
         }
@@ -328,11 +323,7 @@ fn forget_default(extension: &str) {
     let choice = format!(
         r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\{extension}\UserChoice"
     );
-    let ours = hkcu()
-        .open_subkey(&choice)
-        .and_then(|key| key.get_value::<String, _>("ProgId"))
-        .is_ok_and(|progid| progid.starts_with("Arca."));
-    if ours {
+    if get(&choice, "ProgId").is_some_and(|progid| progid.starts_with("Arca.")) {
         let _ = delete_tree(&choice);
     }
 }
@@ -377,14 +368,9 @@ pub fn installed_choices(dir: &Path) -> Choices {
     Choices {
         menu: exists(&format!(r"Software\Classes\CLSID\{CLASSIC_CLSID}")),
         assoc: exists(r"Software\Arca\Capabilities"),
-        formats: remembered(
-            hkcu()
-                .open_subkey(UNINSTALL_KEY)
-                .and_then(|key| key.get_value::<String, _>(SKIPPED_TYPES))
-                .ok()
-                .as_deref(),
-            |kind| exists(&format!(r"Software\Classes\{}", kind.progid)),
-        ),
+        formats: remembered(get(UNINSTALL_KEY, SKIPPED_TYPES).as_deref(), |kind| {
+            exists(&format!(r"Software\Classes\{}", kind.progid))
+        }),
         path: super::path_has(&current, &dir.display().to_string()),
     }
 }
