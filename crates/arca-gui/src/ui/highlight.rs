@@ -535,7 +535,7 @@ fn tokens(line: &str, family: Family) -> Vec<(usize, usize, Tone)> {
                     j += 1;
                 }
                 if j == i + 1 && j < n {
-                    j += 1;
+                    j += line[j..].chars().next().map_or(1, char::len_utf8);
                 }
             }
             push(&mut out, i, j, Tone::Keyword);
@@ -714,5 +714,13 @@ mod tests {
         assert_eq!(job.text, " ");
         let unterminated = tones("\"open", Family::Rust);
         assert_eq!(unterminated, vec![("\"open", Tone::String)]);
+    }
+
+    #[test]
+    fn a_dollar_before_a_non_ascii_letter_does_not_split_it() {
+        for family in [Family::Shell, Family::Script, Family::Css] {
+            let runs = tones("$\u{e9}x", family);
+            assert_eq!(runs.first(), Some(&("$\u{e9}", Tone::Keyword)));
+        }
     }
 }
