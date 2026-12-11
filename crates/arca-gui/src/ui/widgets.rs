@@ -556,6 +556,83 @@ pub(crate) fn kbd(ui: &mut Ui, keys: &str) {
         });
 }
 
+/// The keys of one shortcut, `Ctrl+Shift+N`, split into one cap each. A
+/// trailing `++` is the plus key itself, not an empty part.
+pub(crate) fn key_parts(label: &str) -> Vec<&str> {
+    match label.strip_suffix("++") {
+        Some(head) => head.split('+').chain(["+"]).collect(),
+        None if label == "+" => vec!["+"],
+        None => label.split('+').collect(),
+    }
+}
+
+/// A shortcut drawn as separate key caps, in reading order whichever way
+/// `ui` lays things out.
+pub(crate) fn keycaps(ui: &mut Ui, label: &str) {
+    let p = palette_of(ui.ctx());
+    let mut parts = key_parts(label);
+    if ui.layout().prefer_right_to_left() {
+        parts.reverse();
+    }
+    let font = egui::FontId::proportional(theme::text_size(ui.style(), -1.0));
+    let ink = ui.visuals().text_color();
+    let gap = std::mem::replace(&mut ui.spacing_mut().item_spacing.x, 4.0);
+    for part in parts {
+        let galley = ui
+            .painter()
+            .layout_no_wrap(part.to_string(), font.clone(), ink);
+        let size = Vec2::new((galley.size().x + 14.0).max(24.0), galley.size().y + 6.0);
+        let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+        let painter = ui.painter();
+        painter.rect(
+            rect,
+            5,
+            hex(p.raised),
+            Stroke::new(1.0, hex(p.border)),
+            egui::StrokeKind::Inside,
+        );
+        painter.galley(rect.center() - galley.size() / 2.0, galley, ink);
+    }
+    ui.spacing_mut().item_spacing.x = gap;
+}
+
+/// One row of a settings list: `label` on the left, `trailing` laid out from
+/// the right edge, a soft fill under the pointer or when `marked`.
+pub(crate) fn list_row(
+    ui: &mut Ui,
+    id: egui::Id,
+    label: &str,
+    marked: bool,
+    sense: Sense,
+    trailing: impl FnOnce(&mut Ui),
+) -> Response {
+    let p = palette_of(ui.ctx());
+    let rect = egui::Rect::from_min_size(ui.cursor().min, Vec2::new(ui.available_width(), 40.0));
+    let response = ui.interact(rect, id, sense);
+    let fill = if marked {
+        theme::alpha(p.focus, 0.14)
+    } else if response.hovered() {
+        theme::alpha(p.text, 0.04)
+    } else {
+        egui::Color32::TRANSPARENT
+    };
+    ui.painter().rect_filled(rect.shrink(2.0), 4, fill);
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(rect.shrink2(Vec2::new(12.0, 0.0)))
+            .layout(egui::Layout::right_to_left(egui::Align::Center)),
+        |ui| {
+            trailing(ui);
+            ui.add_space(16.0);
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.add(egui::Label::new(label).truncate());
+            });
+        },
+    );
+    ui.advance_cursor_after_rect(rect);
+    response
+}
+
 /// A row in a list of places or folders, with room for a glyph.
 pub(crate) fn nav_item(
     ui: &mut Ui,
@@ -641,4 +718,36 @@ pub(crate) fn progress(ui: &mut Ui, fraction: Option<f32>) -> Response {
         .fill(hex(p.spark))
         .corner_radius(3);
     ui.add(bar)
+}
+
+/// The box a settings list sits in: rows touch, a rule between them.
+pub(crate) fn list_card(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    let p = palette_of(ui.ctx());
+    card_frame(&p)
+        .inner_margin(egui::Margin::same(2))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 0.0;
+            add(ui);
+        });
+}
+
+/// The faint line between two rows of a [`list_card`].
+pub(crate) fn row_rule(ui: &mut Ui) {
+    let p = palette_of(ui.ctx());
+    ui.painter().hline(
+        ui.max_rect().x_range().shrink(12.0),
+        ui.cursor().top(),
+        Stroke::new(1.0, theme::alpha(p.border, 0.45)),
+    );
+}
+
+/// Room for one icon button that is only there some of the time, so the
+/// buttons beside it stay put when it comes and goes.
+pub(crate) fn slot(ui: &mut Ui, shown: bool, add: impl FnOnce(&mut Ui)) {
+    if shown {
+        add(ui);
+    } else {
+        ui.add_space(28.0 + ui.spacing().item_spacing.x);
+    }
 }

@@ -1442,21 +1442,20 @@ impl Shell {
             .map_or(s.settings, |(_, label, _)| *label);
         let bar = body
             .allocate_ui_with_layout(
-                egui::vec2(page.width(), 44.0),
+                egui::vec2(page.width(), 64.0),
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
-                    ui.add_space(20.0);
+                    ui.set_min_height(64.0);
+                    ui.add_space(24.0);
                     let mut cancel = false;
-                    sides(
-                        ui,
-                        |ui| {
-                            ui.label(RichText::new(title).font(theme::display(15.0)).strong());
-                        },
-                        |ui| {
-                            ui.add_space(8.0);
-                            cancel = icon_button(ui, icon::X, s.cancel, true).clicked();
-                        },
-                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.add_space(8.0);
+                        cancel = icon_button(ui, icon::X, s.cancel, true).clicked();
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            let words = RichText::new(title).font(theme::display(20.0)).strong();
+                            ui.add(egui::Label::new(words).truncate());
+                        });
+                    });
                     if cancel {
                         self.cancel_modal(ModalKind::Settings);
                     }
@@ -1536,9 +1535,23 @@ impl Shell {
 
     fn settings_general(&mut self, ui: &mut egui::Ui) {
         let s = self.controller.s();
-        card(ui, s.language, Some(s.language_hint), false, |ui| {
-            self.choices(ui, SettingsSection::General);
+        let lang = self.controller.state.settings.lang;
+        let mut chosen_lang = lang;
+        card(ui, s.language, Some(s.language_hint), true, |ui| {
+            egui::ComboBox::from_id_salt("settings-language")
+                .selected_text(lang.map_or(s.theme_system, Lang::label))
+                .width(200.0)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut chosen_lang, None, s.theme_system);
+                    for candidate in Lang::ALL {
+                        ui.selectable_value(&mut chosen_lang, Some(candidate), candidate.label());
+                    }
+                });
         });
+        if chosen_lang != lang {
+            self.controller
+                .dispatch(AppAction::SetLanguage(chosen_lang));
+        }
         let page = self.controller.state.settings.page;
         let current = arca_zip::pages::Page::ALL
             .iter()
@@ -1623,56 +1636,33 @@ impl Shell {
         });
     }
 
-    fn choices(&mut self, ui: &mut egui::Ui, section: SettingsSection) {
+    fn theme_choices(&mut self, ui: &mut egui::Ui) {
         let s = self.controller.s();
-        let lang = self.controller.state.settings.lang;
         let theme = self.controller.state.settings.theme;
-        let mut shown = Vec::new();
-        for control in SettingsControl::ALL {
-            let (owner, on, label) = match control {
-                SettingsControl::LangSystem => {
-                    (SettingsSection::General, lang.is_none(), s.theme_system)
-                }
-                SettingsControl::LangEn => (
-                    SettingsSection::General,
-                    lang == Some(Lang::En),
-                    Lang::En.label(),
-                ),
-                SettingsControl::LangEs => (
-                    SettingsSection::General,
-                    lang == Some(Lang::Es),
-                    Lang::Es.label(),
-                ),
-                SettingsControl::LangUk => (
-                    SettingsSection::General,
-                    lang == Some(Lang::Uk),
-                    Lang::Uk.label(),
-                ),
-                SettingsControl::ThemeSystem => (
-                    SettingsSection::Appearance,
-                    theme == ThemePreference::System,
-                    s.theme_system,
-                ),
-                SettingsControl::ThemeLight => (
-                    SettingsSection::Appearance,
-                    theme == ThemePreference::Light,
-                    s.theme_light,
-                ),
-                SettingsControl::ThemeDark => (
-                    SettingsSection::Appearance,
-                    theme == ThemePreference::Dark,
-                    s.theme_dark,
-                ),
-                SettingsControl::Updates | SettingsControl::Subfolder => continue,
-            };
-            if owner == section {
-                shown.push((control, label, on));
-            }
-        }
-        let labels: Vec<_> = shown.iter().map(|(_, label, on)| (*label, *on)).collect();
+        let shown = [
+            (
+                SettingsControl::ThemeSystem,
+                ThemePreference::System,
+                s.theme_system,
+            ),
+            (
+                SettingsControl::ThemeLight,
+                ThemePreference::Light,
+                s.theme_light,
+            ),
+            (
+                SettingsControl::ThemeDark,
+                ThemePreference::Dark,
+                s.theme_dark,
+            ),
+        ];
+        let labels: Vec<_> = shown
+            .iter()
+            .map(|(_, choice, label)| (*label, *choice == theme))
+            .collect();
         if let Some(index) = segmented(ui, &labels) {
-            let (control, _, on) = shown[index];
-            if !on {
+            let (control, choice, _) = shown[index];
+            if choice != theme {
                 self.settings_activate(control);
             }
         }
@@ -1685,7 +1675,7 @@ impl Shell {
         let dark_now = ui.visuals().dark_mode;
         section_title(ui, s.theme_section);
         card(ui, s.theme, Some(s.theme_hint), false, |ui| {
-            self.choices(ui, SettingsSection::Appearance);
+            self.theme_choices(ui);
         });
         let settings = &self.controller.state.settings;
         let current = if dark_now {
@@ -2120,51 +2110,67 @@ impl Shell {
     fn settings_keys(&mut self, ui: &mut egui::Ui) {
         let s = self.controller.s();
         let p = palette_of(ui.ctx());
-        section_title(ui, s.keys_commands);
         muted(ui, s.keys_hint);
         if let Some(notice) = &self.key_notice {
             ui.label(RichText::new(notice).color(hex(p.focus)));
         }
         ui.add_space(6.0);
+        section_title(ui, s.keys_commands);
         let mut change = None;
         let mut clear = None;
         let mut reset = None;
-        egui::Grid::new("arca-keys-grid")
-            .num_columns(3)
-            .spacing([12.0, 6.0])
-            .show(ui, |ui| {
-                for (index, command) in COMMANDS.iter().enumerate() {
-                    ui.label(command.label(s));
-                    ui.horizontal(|ui| {
-                        if self.capturing == Some(index) {
-                            ui.label(RichText::new(s.keys_press).italics().color(hex(p.focus)));
-                        } else if self.keymap.chords(index).is_empty() {
-                            muted(ui, s.keys_none);
-                        } else {
-                            for chord in self.keymap.chords(index) {
-                                kbd(ui, &chord.label(s));
+        list_card(ui, |ui| {
+            for (index, command) in COMMANDS.iter().enumerate() {
+                if index > 0 {
+                    row_rule(ui);
+                }
+                let capturing = self.capturing == Some(index);
+                let chords = self.keymap.chords(index);
+                let bound = !chords.is_empty();
+                let moved = !self.keymap.is_default(index);
+                let row = list_row(
+                    ui,
+                    ui.id().with(("key", index)),
+                    command.label(s),
+                    capturing,
+                    egui::Sense::click(),
+                    |ui| {
+                        slot(ui, moved, |ui| {
+                            if icon_button(ui, icon::ARROW_COUNTER_CLOCKWISE, s.keys_reset, true)
+                                .clicked()
+                            {
+                                reset = Some(index);
                             }
-                        }
-                    });
-                    ui.horizontal(|ui| {
-                        if ui.small_button(s.keys_change).clicked() {
+                        });
+                        slot(ui, bound, |ui| {
+                            if icon_button(ui, icon::X, s.keys_remove, true).clicked() {
+                                clear = Some(index);
+                            }
+                        });
+                        if icon_button(ui, icon::PENCIL_SIMPLE, s.keys_change, true).clicked() {
                             change = Some(index);
                         }
-                        let bound = !self.keymap.chords(index).is_empty();
-                        if icon_button(ui, icon::X, s.keys_remove, bound).clicked() {
-                            clear = Some(index);
+                        ui.add_space(12.0);
+                        if capturing {
+                            ui.label(RichText::new(s.keys_press).italics().color(hex(p.focus)));
+                        } else if !bound {
+                            muted(ui, s.keys_none);
+                        } else {
+                            for (at, chord) in chords.iter().enumerate().rev() {
+                                if at + 1 < chords.len() {
+                                    ui.label(RichText::new("/").color(hex(p.muted)));
+                                }
+                                keycaps(ui, &chord.label(s));
+                            }
                         }
-                        let moved = !self.keymap.is_default(index);
-                        if icon_button(ui, icon::ARROW_COUNTER_CLOCKWISE, s.keys_reset, moved)
-                            .clicked()
-                        {
-                            reset = Some(index);
-                        }
-                    });
-                    ui.end_row();
+                    },
+                );
+                if row.clicked() {
+                    change = Some(index);
                 }
-            });
-        ui.add_space(8.0);
+            }
+        });
+        ui.add_space(10.0);
         let untouched = (0..COMMANDS.len()).all(|index| self.keymap.is_default(index));
         let reset_all = secondary_button(ui, s.keys_reset_all, !untouched).clicked();
         if change.is_some() {
@@ -2184,12 +2190,21 @@ impl Shell {
             self.key_notice = None;
             self.keys_changed();
         }
-        ui.add_space(12.0);
+        ui.add_space(16.0);
         section_title(ui, s.keys_fixed);
-        egui::Grid::new("arca-fixed-keys")
-            .num_columns(2)
-            .spacing([12.0, 6.0])
-            .show(ui, |ui| key_rows(ui, fixed_key_rows(s)));
+        list_card(ui, |ui| {
+            for (index, (keys, what)) in fixed_key_rows(s).into_iter().enumerate() {
+                if index > 0 {
+                    row_rule(ui);
+                }
+                let id = ui.id().with(("fixed", index));
+                list_row(ui, id, what, false, egui::Sense::hover(), |ui| {
+                    for key in keys.iter().rev() {
+                        keycaps(ui, key);
+                    }
+                });
+            }
+        });
     }
 
     fn settings_updates(&mut self, ui: &mut egui::Ui) {
@@ -2284,16 +2299,6 @@ impl Shell {
 
     fn settings_activate(&mut self, control: SettingsControl) {
         match control {
-            SettingsControl::LangSystem => self.controller.dispatch(AppAction::SetLanguage(None)),
-            SettingsControl::LangEn => self
-                .controller
-                .dispatch(AppAction::SetLanguage(Some(Lang::En))),
-            SettingsControl::LangEs => self
-                .controller
-                .dispatch(AppAction::SetLanguage(Some(Lang::Es))),
-            SettingsControl::LangUk => self
-                .controller
-                .dispatch(AppAction::SetLanguage(Some(Lang::Uk))),
             SettingsControl::ThemeSystem => self.set_theme(ThemePreference::System),
             SettingsControl::ThemeLight => self.set_theme(ThemePreference::Light),
             SettingsControl::ThemeDark => self.set_theme(ThemePreference::Dark),

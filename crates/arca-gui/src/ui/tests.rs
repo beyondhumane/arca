@@ -522,16 +522,6 @@ fn context_destinations_name_the_clicked_folder_or_containing_directory() {
 }
 
 #[test]
-fn every_settings_control_has_its_own_slot_in_draw_order() {
-    // The dialog builds each control's element id from `control as
-    // usize`, so a control added out of order would silently share an
-    // id with another one.
-    for (index, control) in SettingsControl::ALL.iter().enumerate() {
-        assert_eq!(*control as usize, index);
-    }
-}
-
-#[test]
 fn empty_folder_label_is_not_reported_as_archive_contents() {
     // Every language, because the point of the label is that it says the
     // folder is empty rather than that the archive is unreadable, and a
@@ -1524,4 +1514,13 @@ fn shift_up_from_a_cursor_past_the_end_selects_up_to_the_last_row() {
     assert_eq!(shell.controller.state.active_pane().cursor, Some(last - 1));
     let rows = shell.controller.visible_rows();
     assert!(shell.controller.is_checked(&rows[last]));
+}
+
+#[test]
+fn a_shortcut_splits_into_one_cap_per_key_and_keeps_the_plus_key() {
+    use super::widgets::key_parts;
+    assert_eq!(key_parts("Ctrl+Shift+N"), ["Ctrl", "Shift", "N"]);
+    assert_eq!(key_parts("Ctrl++"), ["Ctrl", "+"]);
+    assert_eq!(key_parts("+"), ["+"]);
+    assert_eq!(key_parts("F3"), ["F3"]);
 }

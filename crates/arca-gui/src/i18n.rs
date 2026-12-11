@@ -6,7 +6,6 @@ pub enum Lang {
 }
 
 impl Lang {
-    #[cfg(test)]
     pub const ALL: [Lang; 3] = [Lang::En, Lang::Es, Lang::Uk];
 
     pub fn code(self) -> &'static str {
@@ -1174,7 +1173,7 @@ const EN: Strings = Strings {
     repair_title: "Repair finished",
     open_repaired: "Open the repaired copy",
     keys_commands: "Commands",
-    keys_hint: "Choose Change and press the keys you want. Esc cancels.",
+    keys_hint: "Click a command and press the keys you want. Esc cancels.",
     keys_press: "Press the new keys…",
     keys_none: "None",
     keys_change: "Change",
@@ -1745,7 +1744,7 @@ const ES: Strings = Strings {
     repair_title: "Reparación terminada",
     open_repaired: "Abrir la copia reparada",
     keys_commands: "Comandos",
-    keys_hint: "Elige Cambiar y pulsa las teclas que quieras. Esc cancela.",
+    keys_hint: "Haz clic en un comando y pulsa las teclas que quieras. Esc cancela.",
     keys_press: "Pulsa la nueva combinación…",
     keys_none: "Ninguno",
     keys_change: "Cambiar",
@@ -2316,7 +2315,7 @@ const UK: Strings = Strings {
     repair_title: "Відновлення завершено",
     open_repaired: "Відкрити відновлену копію",
     keys_commands: "Команди",
-    keys_hint: "Виберіть «Змінити» і натисніть потрібні клавіші. Esc скасовує.",
+    keys_hint: "Клацніть команду й натисніть потрібні клавіші. Esc скасовує.",
     keys_press: "Натисніть нову комбінацію…",
     keys_none: "Немає",
     keys_change: "Змінити",

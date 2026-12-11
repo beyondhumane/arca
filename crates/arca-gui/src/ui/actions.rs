@@ -296,29 +296,11 @@ impl RowAction {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SettingsControl {
-    LangSystem,
-    LangEn,
-    LangEs,
-    LangUk,
     ThemeSystem,
     ThemeLight,
     ThemeDark,
     Updates,
     Subfolder,
-}
-
-impl SettingsControl {
-    pub(crate) const ALL: [SettingsControl; 9] = [
-        SettingsControl::LangSystem,
-        SettingsControl::LangEn,
-        SettingsControl::LangEs,
-        SettingsControl::LangUk,
-        SettingsControl::ThemeSystem,
-        SettingsControl::ThemeLight,
-        SettingsControl::ThemeDark,
-        SettingsControl::Updates,
-        SettingsControl::Subfolder,
-    ];
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
