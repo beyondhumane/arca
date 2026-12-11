@@ -2,6 +2,7 @@ use super::theme::{hex, palette_of, text_size};
 use super::widgets::*;
 use super::*;
 use eframe::egui::{self, RichText};
+use egui_phosphor::regular as icon;
 
 impl Shell {
     pub(super) fn preview_for_cursor(&mut self) {
@@ -73,7 +74,7 @@ impl Shell {
         let mut chosen = look;
         let glyph = match &entry {
             Some(entry) => super::browser::kind_glyph(crate::tree::kind_of(&entry.name, false)),
-            None => egui_phosphor::regular::EYE,
+            None => icon::EYE,
         };
         let system = entry
             .as_ref()
@@ -89,11 +90,11 @@ impl Shell {
             }
             ui.add_space(2.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                close = icon_button(ui, egui_phosphor::regular::X, s.close_preview, true).clicked();
+                close = icon_button(ui, icon::X, s.close_preview, true).clicked();
                 if let Some(look) = look {
                     if icon_toggle(
                         ui,
-                        egui_phosphor::regular::ARROW_ELBOW_DOWN_LEFT,
+                        icon::ARROW_ELBOW_DOWN_LEFT,
                         s.wrap_lines,
                         look == Look::Text,
                         self.wrap_lines,
@@ -103,9 +104,9 @@ impl Shell {
                         self.wrap_lines = !self.wrap_lines;
                     }
                     for (candidate, glyph, tip) in [
-                        (Look::Picture, egui_phosphor::regular::IMAGE, s.as_picture),
-                        (Look::Hex, egui_phosphor::regular::BINARY, s.as_hex),
-                        (Look::Text, egui_phosphor::regular::TEXT_T, s.as_text),
+                        (Look::Picture, icon::IMAGE, s.as_picture),
+                        (Look::Hex, icon::BINARY, s.as_hex),
+                        (Look::Text, icon::TEXT_T, s.as_text),
                     ] {
                         if candidate == Look::Picture && !picture {
                             continue;
@@ -116,13 +117,8 @@ impl Shell {
                     }
                 }
                 if entry.is_some() && on_disk {
-                    open_outside = icon_button(
-                        ui,
-                        egui_phosphor::regular::ARROW_SQUARE_OUT,
-                        s.open_with_system,
-                        true,
-                    )
-                    .clicked();
+                    open_outside =
+                        icon_button(ui, icon::ARROW_SQUARE_OUT, s.open_with_system, true).clicked();
                 }
                 ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                     ui.spacing_mut().item_spacing.y = 1.0;
@@ -195,12 +191,12 @@ impl Shell {
             PreviewStatus::PasswordRequired { .. }
         ) {
             let index = self.controller.state.preview.index;
-            let edit = super::widgets::field(ui, &mut self.preview_password)
+            let edit = field(ui, &mut self.preview_password)
                 .password(true)
                 .hint_text(s.password_needed)
                 .desired_width(f32::INFINITY);
-            let field = super::widgets::secret_edit(ui, edit);
-            super::widgets::named(&field, s.password_needed);
+            let field = secret_edit(ui, edit);
+            named(&field, s.password_needed);
             let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             if primary_button(ui, s.continue_word, true).clicked() || entered {
                 let password = std::mem::take(&mut self.preview_password);
@@ -256,21 +252,21 @@ impl Shell {
                         let line = hex_line(start, &bytes[start..end]);
                         let (digits, letters) = line[10..].split_at(50.min(line.len() - 10));
                         let mut job = egui::text::LayoutJob::default();
-                        job.append(digits, 0.0, mono(&font, ink.text));
-                        job.append(letters, 0.0, mono(&font, ink.string));
+                        job.append(
+                            digits,
+                            0.0,
+                            egui::TextFormat::simple(font.clone(), ink.text),
+                        );
+                        job.append(
+                            letters,
+                            0.0,
+                            egui::TextFormat::simple(font.clone(), ink.string),
+                        );
                         job
                     },
                 );
             }
         }
-    }
-}
-
-fn mono(font: &egui::FontId, color: egui::Color32) -> egui::text::TextFormat {
-    egui::text::TextFormat {
-        font_id: font.clone(),
-        color,
-        ..Default::default()
     }
 }
 

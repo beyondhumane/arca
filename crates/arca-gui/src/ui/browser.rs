@@ -1,4 +1,4 @@
-use super::theme::{alpha, hex, palette_of, text_font, text_size, Palette};
+use super::theme::{alpha, hex, icon_font, icon_text, palette_of, text_font, text_size, Palette};
 use super::widgets::*;
 use super::*;
 use crate::settings::BrowserView;
@@ -32,11 +32,21 @@ pub(crate) fn kind_glyph(kind: Kind) -> &'static str {
     }
 }
 
-fn right_aligned(column: SortColumn) -> bool {
-    matches!(
+fn cell_anchor(column: SortColumn, rect: Rect) -> (Align2, egui::Pos2) {
+    if matches!(
         column,
         SortColumn::Size | SortColumn::Packed | SortColumn::Saved
-    )
+    ) {
+        (
+            Align2::RIGHT_CENTER,
+            rect.right_center() - Vec2::new(10.0, 0.0),
+        )
+    } else {
+        (
+            Align2::LEFT_CENTER,
+            rect.left_center() + Vec2::new(8.0, 0.0),
+        )
+    }
 }
 
 pub(crate) fn scroll_target(offset: f32, height: f32, index: usize, row: f32) -> f32 {
@@ -138,12 +148,6 @@ pub(crate) fn paired_click(ctx: &egui::Context, response: &egui::Response) -> bo
     pair
 }
 
-/// Whether the row is one of those being carried, so it can fade while it is.
-fn carried(ctx: &egui::Context, path: &str) -> bool {
-    egui::DragAndDrop::payload::<DraggedRows>(ctx)
-        .is_some_and(|rows| rows.0.iter().any(|root| root == path))
-}
-
 /// Paints the row's glyph and name, leaving `end` free at the right, and
 /// says whether the name had to be cut.
 fn paint_name(ui: &egui::Ui, rect: Rect, end: f32, row: &Row, look: &RowLook, p: Palette) -> bool {
@@ -171,7 +175,7 @@ fn paint_name(ui: &egui::Ui, rect: Rect, end: f32, row: &Row, look: &RowLook, p:
                 rect.left_center() + Vec2::new(6.0, 0.0),
                 Align2::LEFT_CENTER,
                 glyph,
-                super::theme::icon_font(15.0),
+                icon_font(15.0),
                 hex(glyph_color),
             );
         }
@@ -182,13 +186,13 @@ fn paint_name(ui: &egui::Ui, rect: Rect, end: f32, row: &Row, look: &RowLook, p:
             egui::pos2(x, rect.center().y),
             Align2::LEFT_CENTER,
             icon::LOCK_SIMPLE,
-            super::theme::icon_font(12.0),
+            icon_font(12.0),
             hex(p.warning),
         );
         x += 16.0;
     }
     let color = if look.cut { p.muted } else { p.text };
-    let name = super::widgets::one_line(ui, &row.label, font, hex(color), rect.right() - end - x);
+    let name = one_line(ui, &row.label, font, hex(color), rect.right() - end - x);
     let elided = name.elided;
     painter.galley(
         egui::pos2(x, rect.center().y - name.size().y / 2.0),
@@ -232,8 +236,6 @@ impl Shell {
         self.peek_card(ui);
     }
 
-    /// Strata's folder peeking: a card with the folder's name and the
-    /// first of what it holds, for a pointer that has rested on its row.
     pub(super) fn panes_view(&self) -> bool {
         self.controller.state.settings.browser_view == BrowserView::Panes
     }
@@ -268,10 +270,7 @@ impl Shell {
     /// are drawn, because that is the index each row looks itself up by while
     /// the band is pulled. The selection itself is kept per entry.
     pub(super) fn marquee_base(&self, pane: Option<usize>, keep: bool) -> Vec<bool> {
-        let rows = match pane {
-            Some(pane) => self.controller.pane_rows(pane),
-            None => self.controller.visible_rows(),
-        };
+        let rows = self.rows_of(pane);
         if keep {
             rows.iter()
                 .map(|row| self.controller.is_checked(row))
@@ -281,6 +280,8 @@ impl Shell {
         }
     }
 
+    /// Strata's folder peeking: a card with the folder's name and the
+    /// first of what it holds, for a pointer that has rested on its row.
     fn peek_card(&mut self, ui: &mut egui::Ui) {
         const SHOWN: usize = 8;
         let Some((path, rect, since)) = self.peek.clone() else {
@@ -323,7 +324,7 @@ impl Shell {
             .show(ui.ctx(), |ui| {
                 egui::Frame::new()
                     .fill(hex(p.surface))
-                    .stroke(egui::Stroke::new(1.0, super::theme::alpha(p.border, 0.9)))
+                    .stroke(Stroke::new(1.0, alpha(p.border, 0.9)))
                     .corner_radius(8)
                     .shadow(egui::epaint::Shadow {
                         offset: [0, 4],
@@ -366,7 +367,7 @@ impl Shell {
                                             }
                                             None => {
                                                 ui.label(
-                                                    super::theme::icon_text(kind_glyph(row.kind))
+                                                    icon_text(kind_glyph(row.kind))
                                                         .size(15.0)
                                                         .color(hex(p.focus)),
                                                 );
@@ -377,7 +378,7 @@ impl Shell {
                                     |ui| {
                                         if row.is_dir {
                                             ui.label(
-                                                super::theme::icon_text(icon::CARET_RIGHT)
+                                                icon_text(icon::CARET_RIGHT)
                                                     .size(12.0)
                                                     .color(hex(p.muted)),
                                             );
@@ -559,11 +560,7 @@ impl Shell {
                         Vec2::new(widths[slot], header.height()),
                     );
                     x += widths[slot];
-                    let label = if *column == SortColumn::Name {
-                        s.col_name
-                    } else {
-                        Columns::label(*column, s)
-                    };
+                    let label = Columns::label(*column, s);
                     let response = ui
                         .interact(rect, ui.id().with(("column", slot)), Sense::click())
                         .on_hover_text(format!("{} {label}", s.sort_by));
@@ -582,17 +579,7 @@ impl Shell {
                     response.widget_info(|| {
                         egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &text)
                     });
-                    let (anchor, at) = if right_aligned(*column) {
-                        (
-                            Align2::RIGHT_CENTER,
-                            rect.right_center() - Vec2::new(10.0, 0.0),
-                        )
-                    } else {
-                        (
-                            Align2::LEFT_CENTER,
-                            rect.left_center() + Vec2::new(8.0, 0.0),
-                        )
-                    };
+                    let (anchor, at) = cell_anchor(*column, rect);
                     let color = if sorted || response.hovered() {
                         p.text
                     } else {
@@ -608,7 +595,7 @@ impl Shell {
                         job.append(
                             arrow,
                             4.0,
-                            egui::TextFormat::simple(super::theme::icon_font(12.0), hex(color)),
+                            egui::TextFormat::simple(icon_font(12.0), hex(color)),
                         );
                     }
                     let galley = ui.painter().layout_job(job);
@@ -642,12 +629,12 @@ impl Shell {
                     ui.painter().vline(
                         edge - 0.5,
                         header.y_range(),
-                        egui::Stroke::new(
+                        Stroke::new(
                             1.0,
                             if lit {
                                 hex(p.focus)
                             } else {
-                                super::theme::alpha(p.border, 0.9)
+                                alpha(p.border, 0.9)
                             },
                         ),
                     );
@@ -688,16 +675,9 @@ impl Shell {
                         .auto_shrink(false);
                     if std::mem::take(&mut self.scroll_to_cursor) {
                         if let Some(cursor) = self.controller.state.active_pane().cursor {
-                            let id = ui.make_persistent_id(area_salt);
-                            let offset = egui::scroll_area::State::load(ui.ctx(), id)
-                                .map_or(0.0, |state| state.offset.y);
-                            let height = ui.available_height() - 40.0;
-                            area = area.vertical_scroll_offset(scroll_target(
-                                offset,
-                                height,
-                                cursor,
-                                self.row_h(),
-                            ));
+                            area = area.vertical_scroll_offset(
+                                self.cursor_offset(ui, area_salt, cursor, 40.0),
+                            );
                         }
                     }
                     ui.spacing_mut().item_spacing.y = 0.0;
@@ -713,8 +693,7 @@ impl Shell {
                                 checked: self.controller.is_checked(row),
                                 cursor: self.controller.state.active_pane().cursor == Some(index),
                                 open: false,
-                                cut: self.controller.state.cut_names.contains(&row.path)
-                                    || carried(ui.ctx(), &row.path),
+                                cut: self.faded(ui.ctx(), &row.path),
                             };
                             if look.cursor {
                                 self.cursor_row = Some((rect, ui.layer_id(), index));
@@ -730,10 +709,8 @@ impl Shell {
                                 if *column == SortColumn::Name {
                                     if self.renaming_here(row) {
                                         self.rename_field(ui, cell.shrink2(Vec2::new(24.0, 1.0)));
-                                    } else {
-                                        if paint_name(ui, cell, 6.0, row, &look, p) {
-                                            response.clone().on_hover_text(&row.label);
-                                        }
+                                    } else if paint_name(ui, cell, 6.0, row, &look, p) {
+                                        response.clone().on_hover_text(&row.label);
                                     }
                                     continue;
                                 }
@@ -744,17 +721,7 @@ impl Shell {
                                 } else {
                                     column_text(row, *column, s, &current_dir)
                                 };
-                                let (anchor, at) = if right_aligned(*column) {
-                                    (
-                                        Align2::RIGHT_CENTER,
-                                        cell.right_center() - Vec2::new(10.0, 0.0),
-                                    )
-                                } else {
-                                    (
-                                        Align2::LEFT_CENTER,
-                                        cell.left_center() + Vec2::new(8.0, 0.0),
-                                    )
-                                };
+                                let (anchor, at) = cell_anchor(*column, cell);
                                 ui.painter_at(cell).text(
                                     at,
                                     anchor,
@@ -857,22 +824,18 @@ impl Shell {
         let browser = &self.controller.state.browser;
         let active = browser.active == pane;
         let data = &browser.panes[pane];
-        let cursor = if active {
-            self.controller.state.active_pane().cursor
-        } else {
-            data.cursor
-        };
+        let cursor = data.cursor;
         let next = self.controller.opened_descendant(pane).map(str::to_string);
         let remembered = data.scroll_offset;
         let directory = data.directory.clone();
         let order = data.order;
         let closable = browser.panes.len() > 1;
         let can_go_up = !directory.is_empty() || self.controller.on_disk();
-        let filtering = !data.filter.is_empty()
-            || self
-                .pane_filter
-                .as_ref()
-                .is_some_and(|(open, _)| *open == pane);
+        let filter_open = self
+            .pane_filter
+            .as_ref()
+            .is_some_and(|(open, _)| *open == pane);
+        let filtering = !data.filter.is_empty() || filter_open;
         let title = directory
             .trim_end_matches('/')
             .rsplit('/')
@@ -902,7 +865,7 @@ impl Shell {
                             self.pane_action = Some(PaneAction::Filter(pane));
                         }
                         ui.menu_button(
-                            super::theme::icon_text(icon::SORT_ASCENDING)
+                            icon_text(icon::SORT_ASCENDING)
                                 .size(16.0)
                                 .color(hex(p.muted)),
                             |ui| {
@@ -913,11 +876,7 @@ impl Shell {
                                     (SortColumn::Modified, icon::CLOCK),
                                     (SortColumn::Type, icon::TAG),
                                 ] {
-                                    let label = if column == SortColumn::Name {
-                                        s.col_name
-                                    } else {
-                                        Columns::label(column, s)
-                                    };
+                                    let label = Columns::label(column, s);
                                     let on = order.0 == column;
                                     if sort_entry(ui, glyph, label, on, order.1).clicked() {
                                         let ascending = if on { !order.1 } else { true };
@@ -942,18 +901,14 @@ impl Shell {
         ui.painter().hline(
             span,
             rect.bottom() + 1.0,
-            egui::Stroke::new(1.0, super::theme::alpha(p.border, 0.6)),
+            Stroke::new(1.0, alpha(p.border, 0.6)),
         );
         if active {
             ui.painter()
-                .hline(span, rect.top() + 1.0, egui::Stroke::new(2.0, hex(p.focus)));
+                .hline(span, rect.top() + 1.0, Stroke::new(2.0, hex(p.focus)));
         }
         ui.add_space(2.0);
-        if self
-            .pane_filter
-            .as_ref()
-            .is_some_and(|(open, _)| *open == pane)
-        {
+        if filter_open {
             let total = self.controller.pane_rows(pane).len();
             let hint = fill(s.filter_pane, &[("count", &total.to_string())]);
             let mut typed = self
@@ -965,17 +920,13 @@ impl Shell {
             let mut closed = false;
             ui.horizontal(|ui| {
                 ui.add_space(8.0);
-                ui.label(
-                    super::theme::icon_text(icon::FUNNEL)
-                        .size(14.0)
-                        .color(hex(p.muted)),
-                );
+                ui.label(icon_text(icon::FUNNEL).size(14.0).color(hex(p.muted)));
                 let field = ui.add(
-                    super::widgets::field(ui, &mut typed)
+                    field(ui, &mut typed)
                         .hint_text(hint.clone())
                         .desired_width(width - 60.0),
                 );
-                super::widgets::named(&field, &hint);
+                named(&field, &hint);
                 if std::mem::take(&mut self.focus_filter) {
                     field.request_focus();
                 }
@@ -1012,16 +963,7 @@ impl Shell {
         }
         if active && std::mem::take(&mut self.scroll_to_cursor) {
             if let Some(cursor) = cursor {
-                let id = ui.make_persistent_id(salt);
-                let offset = egui::scroll_area::State::load(ui.ctx(), id)
-                    .map_or(0.0, |state| state.offset.y);
-                let height = ui.available_height() - 20.0;
-                area = area.vertical_scroll_offset(scroll_target(
-                    offset,
-                    height,
-                    cursor,
-                    self.row_h(),
-                ));
+                area = area.vertical_scroll_offset(self.cursor_offset(ui, salt, cursor, 20.0));
             }
         }
         ui.spacing_mut().item_spacing.y = 0.0;
@@ -1038,8 +980,7 @@ impl Shell {
                     checked,
                     cursor: active && cursor == Some(index),
                     open: next.as_deref() == Some(row.path.as_str()),
-                    cut: self.controller.state.cut_names.contains(&row.path)
-                        || carried(ui.ctx(), &row.path),
+                    cut: self.faded(ui.ctx(), &row.path),
                 };
                 if look.cursor {
                     self.cursor_row = Some((rect, ui.layer_id(), index));
@@ -1058,7 +999,7 @@ impl Shell {
                         rect.right_center() - Vec2::new(8.0, 0.0),
                         Align2::RIGHT_CENTER,
                         icon::CARET_RIGHT,
-                        super::theme::icon_font(12.0),
+                        icon_font(12.0),
                         hex(p.muted),
                     );
                 }
@@ -1105,7 +1046,7 @@ impl Shell {
                     anchor,
                     Align2::CENTER_CENTER,
                     icon::ARROWS_DOWN_UP,
-                    super::theme::icon_font(14.0),
+                    icon_font(14.0),
                     hex(p.text),
                 );
                 ui.ctx().set_cursor_icon(egui::CursorIcon::AllScroll);
@@ -1133,12 +1074,11 @@ impl Shell {
     fn rename_field(&mut self, ui: &mut egui::Ui, rect: Rect) {
         let response = ui.put(
             rect,
-            super::widgets::field(ui, &mut self.rename_value).desired_width(rect.width()),
+            field(ui, &mut self.rename_value).desired_width(rect.width()),
         );
-        super::widgets::named(&response, self.controller.s().rename_word);
-        if self.focus_rename {
+        named(&response, self.controller.s().rename_word);
+        if std::mem::take(&mut self.focus_rename) {
             response.request_focus();
-            self.focus_rename = false;
         }
         if response.lost_focus() {
             if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
@@ -1194,15 +1134,8 @@ impl Shell {
         }
         let opened = paired_click(ui.ctx(), response);
         let modifiers = ui.input(|i| i.modifiers);
-        let activate = |shell: &mut Shell| {
-            if let Some(pane) = pane {
-                if shell.controller.state.browser.active != pane {
-                    shell.controller.activate_pane(pane);
-                }
-            }
-        };
         if response.clicked() && idle {
-            activate(self);
+            self.focus_pane(pane);
             let opens = click_opens_folder(
                 row,
                 modifiers.shift || modifiers.command,
@@ -1217,7 +1150,7 @@ impl Shell {
             }
         }
         if opened && idle {
-            activate(self);
+            self.focus_pane(pane);
             if row.up {
                 self.controller.dispatch(AppAction::Up);
             } else {
@@ -1225,7 +1158,7 @@ impl Shell {
             }
         }
         if response.secondary_clicked() && idle {
-            activate(self);
+            self.focus_pane(pane);
             if !checked && !row.up {
                 self.controller.dispatch(AppAction::SelectOnly(row.clone()));
             }
@@ -1264,8 +1197,41 @@ impl Shell {
         self.controller.state.settings.row_height()
     }
 
+    fn rows_of(&self, pane: Option<usize>) -> std::rc::Rc<Vec<Row>> {
+        match pane {
+            Some(pane) => self.controller.pane_rows(pane),
+            None => self.controller.visible_rows(),
+        }
+    }
+
+    fn focus_pane(&mut self, pane: Option<usize>) {
+        if let Some(pane) = pane {
+            self.controller.activate_pane(pane);
+        }
+    }
+
+    /// Whether the row is cut, or one of those being carried, so it can fade
+    /// while it is.
+    fn faded(&self, ctx: &egui::Context, path: &str) -> bool {
+        self.controller.state.cut_names.contains(path)
+            || egui::DragAndDrop::payload::<DraggedRows>(ctx)
+                .is_some_and(|rows| rows.0.iter().any(|root| root == path))
+    }
+
+    fn cursor_offset(
+        &self,
+        ui: &egui::Ui,
+        salt: impl egui::AsIdSalt,
+        cursor: usize,
+        margin: f32,
+    ) -> f32 {
+        let offset = egui::scroll_area::State::load(ui.ctx(), ui.make_persistent_id(salt))
+            .map_or(0.0, |state| state.offset.y);
+        scroll_target(offset, ui.available_height() - margin, cursor, self.row_h())
+    }
+
     pub(super) fn row_menu(&mut self, ui: &mut egui::Ui, row: Option<&Row>, index: usize) {
-        super::widgets::fitted(ui, |ui| self.row_menu_items(ui, row, index));
+        fitted(ui, |ui| self.row_menu_items(ui, row, index));
     }
 
     fn row_menu_items(&mut self, ui: &mut egui::Ui, row: Option<&Row>, index: usize) {
@@ -1320,9 +1286,7 @@ impl Shell {
             );
             if action == RowAction::OpenWith {
                 if let Some(path) = row.map(|row| crate::controller::disk::disk_path(&row.path)) {
-                    if self.open_with_menu(ui, &path, idle) {
-                        first = false;
-                    }
+                    self.open_with_menu(ui, &path, idle);
                     continue;
                 }
             }
@@ -1364,17 +1328,17 @@ impl Shell {
     /// "Open with" as a submenu of the applications that take this kind of
     /// file; on Windows the system's own chooser does the job, so the entry
     /// is plain.
-    fn open_with_menu(&mut self, ui: &mut egui::Ui, path: &std::path::Path, enabled: bool) -> bool {
+    fn open_with_menu(&mut self, ui: &mut egui::Ui, path: &std::path::Path, enabled: bool) {
         let s = self.controller.s();
         let p = palette_of(ui.ctx());
         if cfg!(windows) {
             if menu_entry(ui, icon::APP_WINDOW, s.open_with, "", enabled).clicked() {
                 self.controller.open_with(path, None);
             }
-            return true;
+            return;
         }
         let apps = crate::controller::disk::apps_for(path);
-        let label = egui::RichText::new(format!("{}  {}", icon::APP_WINDOW, s.open_with))
+        let label = RichText::new(format!("{}  {}", icon::APP_WINDOW, s.open_with))
             .family(egui::FontFamily::Proportional);
         ui.add_enabled_ui(enabled, |ui| {
             ui.menu_button(label, |ui| {
@@ -1382,7 +1346,7 @@ impl Shell {
                 if apps.is_empty() {
                     ui.label(RichText::new(s.no_opener).color(hex(p.muted)));
                 }
-                super::widgets::fitted(ui, |ui| {
+                fitted(ui, |ui| {
                     for app in &apps {
                         if menu_entry(ui, icon::APP_WINDOW, &app.name, "", true).clicked() {
                             self.controller.open_with(path, Some(app));
@@ -1392,7 +1356,6 @@ impl Shell {
                 });
             });
         });
-        true
     }
 
     fn empty_space(&mut self, ui: &mut egui::Ui, pane: Option<usize>) {
@@ -1442,10 +1405,7 @@ impl Shell {
         if !sweeping || !self.background_idle() {
             return;
         }
-        let rows = match pane {
-            Some(pane) => self.controller.pane_rows(pane),
-            None => self.controller.visible_rows(),
-        };
+        let rows = self.rows_of(pane);
         let height = self.row_h();
         let Some(marquee) = self.marquee.as_mut() else {
             return;
@@ -1497,7 +1457,7 @@ impl Shell {
         let blank = if self.marquee.as_ref().is_some_and(|m| m.pane == pane) {
             inner
         } else {
-            egui::Rect::from_min_max(egui::pos2(inner.left(), inner.top() + used), inner.max)
+            Rect::from_min_max(egui::pos2(inner.left(), inner.top() + used), inner.max)
         };
         if blank.height() < 1.0 {
             return;
@@ -1518,11 +1478,7 @@ impl Shell {
     ) {
         let clip = painter.clip_rect();
         if response.clicked() && self.background_idle() {
-            if let Some(pane) = pane {
-                if self.controller.state.browser.active != pane {
-                    self.controller.activate_pane(pane);
-                }
-            }
+            self.focus_pane(pane);
             self.controller.dispatch(AppAction::ClearSelection);
         }
         if response.drag_started_by(egui::PointerButton::Primary) && self.background_idle() {
@@ -1533,11 +1489,7 @@ impl Shell {
                 .input(|i| i.pointer.press_origin())
                 .or_else(|| response.interact_pointer_pos());
             if let Some(from) = origin {
-                if let Some(pane) = pane {
-                    if self.controller.state.browser.active != pane {
-                        self.controller.activate_pane(pane);
-                    }
-                }
+                self.focus_pane(pane);
                 let keep = response.ctx.input(|i| i.modifiers.command);
                 if !keep {
                     self.controller.dispatch(AppAction::ClearSelection);

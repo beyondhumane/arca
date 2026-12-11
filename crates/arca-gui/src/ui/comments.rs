@@ -147,7 +147,7 @@ impl Shell {
         };
         let mut shown: String = comment.chars().take(TOOLTIP_CHARS).collect();
         if comment.chars().count() > TOOLTIP_CHARS {
-            shown.push('…');
+            shown.push('\u{2026}');
         }
         response.clone().on_hover_text(shown);
     }
