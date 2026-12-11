@@ -1,12 +1,13 @@
 //! Controller protocol and pure runtime projections.
 
 use super::jobs::TaskId;
+use super::leaf_name;
 use crate::archive_ops::*;
 use crate::i18n::Lang;
 use crate::model::*;
 use crate::tree::{parent_of, Kind, Row};
 use arca_core::{Codec, Entry};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// What the create and settings dialogs offer for the compressor of the
 /// chosen format.
@@ -65,8 +66,6 @@ pub(crate) struct Cut {
     pub(super) seen: Option<(u64, std::time::SystemTime)>,
 }
 
-// What the password window is standing in front of: a job the context menu
-// handed us, or an encrypted archive just opened in the window.
 // Which blank the password window is filling in. They are not the same
 // question: one needs the password the archive already has, the other the one it
 // is about to get.
@@ -334,18 +333,13 @@ pub(crate) fn clock(seconds: f64) -> String {
 /// What a job is being done to: the name that says which of several windows
 /// this one is.
 pub(crate) fn subject_of(job: &Job) -> String {
-    let named = |p: &Path| {
-        p.file_name()
-            .map(|x| x.to_string_lossy().to_string())
-            .unwrap_or_default()
-    };
     match job {
         Job::Extract { archives, .. } => match archives.split_first() {
-            Some((only, [])) => named(only),
-            Some((_, rest)) => format!("{} +{}", named(&archives[0]), rest.len()),
+            Some((only, [])) => leaf_name(only),
+            Some((_, rest)) => format!("{} +{}", leaf_name(&archives[0]), rest.len()),
             None => String::new(),
         },
-        Job::Compress { out, .. } => named(out),
+        Job::Compress { out, .. } => leaf_name(out),
         Job::Test { archive, .. }
         | Job::Password { archive, .. }
         | Job::Delete { archive, .. }
@@ -355,7 +349,7 @@ pub(crate) fn subject_of(job: &Job) -> String {
         | Job::Rename { archive, .. }
         | Job::Add { archive, .. }
         | Job::Comment { archive, .. }
-        | Job::Repair { archive, .. } => named(archive),
+        | Job::Repair { archive, .. } => leaf_name(archive),
         // Here the file is the installer, and its name already has the version.
         Job::Update { installer, .. } => {
             installer.rsplit('/').next().unwrap_or_default().to_string()
@@ -363,20 +357,20 @@ pub(crate) fn subject_of(job: &Job) -> String {
     }
 }
 
-/// Where the announcement is asked for, and where a copy that cannot update
-/// itself is sent instead.
+/// Where the announcement is asked for.
 pub(crate) const RELEASES_API: &str =
     "https://api.github.com/repos/beyondhumane/arca/releases/latest";
+pub(crate) const RELEASES_PREVIEW_API: &str =
+    "https://api.github.com/repos/beyondhumane/arca/releases?per_page=1";
+/// Where a copy that cannot update itself is sent instead.
+pub(crate) const RELEASES_PAGE: &str = "https://github.com/beyondhumane/arca/releases/latest";
+
 /// The version this copy says it is. A preview build is told its own name,
 /// with the preview number, by the release workflow.
 pub(crate) const VERSION: &str = match option_env!("ARCA_VERSION") {
     Some(v) => v,
     None => env!("CARGO_PKG_VERSION"),
 };
-
-pub(crate) const RELEASES_PREVIEW_API: &str =
-    "https://api.github.com/repos/beyondhumane/arca/releases?per_page=1";
-pub(crate) const RELEASES_PAGE: &str = "https://github.com/beyondhumane/arca/releases/latest";
 
 /// As much installer as is ever going to arrive. A reply longer than this is
 /// not our release and is not going to be written to disk, let alone run.
@@ -580,7 +574,7 @@ pub(crate) fn tag_of(reply: &str) -> Option<String> {
 /// anything that is not a version at all answers no: silence is the right
 /// behaviour for an announcement nobody can read.
 pub(crate) fn newer(running: &str, latest: &str) -> bool {
-    pub(crate) fn parts(v: &str) -> Option<(Vec<u32>, Option<&str>)> {
+    fn parts(v: &str) -> Option<(Vec<u32>, Option<&str>)> {
         let v = v.trim().trim_start_matches(['v', 'V']);
         if v.is_empty() {
             return None;

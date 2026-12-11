@@ -1,8 +1,9 @@
-use super::disk::ancestors_of;
 use super::disk::{
-    copy_tree, could_not, desktop_app, duplicate_target, split_exec, transfer_trees,
+    ancestors_of, copy_tree, could_not, desktop_app, drag_paths, duplicate_target, home_dir,
+    reaches, split_exec, transfer_trees,
 };
 use super::*;
+use crate::archive_ops::Answer;
 use crate::test_support::Room;
 
 fn settle(controller: &mut AppController) {
@@ -62,11 +63,11 @@ fn disk_paths_round_trip_through_entry_names() {
 #[test]
 fn only_paths_a_listing_can_name_are_pasted() {
     let room = Room::new();
-    assert!(super::disk::reaches(&room.path("top.txt")));
+    assert!(reaches(&room.path("top.txt")));
     #[cfg(windows)]
     {
-        assert!(super::disk::reaches(Path::new(r"\\?\C:\Temp\a.txt")));
-        assert!(!super::disk::reaches(Path::new(r"\\server\share\a.txt")));
+        assert!(reaches(Path::new(r"\\?\C:\Temp\a.txt")));
+        assert!(!reaches(Path::new(r"\\server\share\a.txt")));
     }
 }
 
@@ -492,7 +493,7 @@ fn dragging_out_hands_over_each_dragged_row_as_itself() {
         .trim_end_matches('/')
         .to_string();
     let nested = disk_dir(&room.path("nested"));
-    let paths = super::disk::drag_paths(&[top, nested, String::new()]);
+    let paths = drag_paths(&[top, nested, String::new()]);
     assert_eq!(paths.len(), 2);
     assert_eq!(
         std::fs::canonicalize(&paths[0]).unwrap(),
@@ -520,8 +521,8 @@ fn places_and_drives_are_read_off_the_drawing_thread() {
         assert!(started.elapsed() < std::time::Duration::from_secs(30));
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
-    if super::disk::home_dir().is_some() {
-        assert_eq!(app.places()[0].kind, super::disk::PlaceKind::Home);
+    if home_dir().is_some() {
+        assert_eq!(app.places()[0].kind, PlaceKind::Home);
     }
     assert!(
         !app.refresh_volumes(),
@@ -536,7 +537,7 @@ fn a_name_can_change_only_its_case() {
     let room = Room::new();
     std::fs::write(room.path("note.txt"), b"x").unwrap();
     let mut app = AppController::new(Settings::default());
-    let dir = super::disk::disk_dir(&room.path(""));
+    let dir = disk_dir(&room.path(""));
     let dir = if dir.ends_with('/') {
         dir
     } else {
@@ -555,7 +556,7 @@ fn carry_with(
     picked: &[(std::path::PathBuf, String)],
     dest: &Path,
     copy: bool,
-    answer: crate::archive_ops::Answer,
+    answer: Answer,
 ) -> Result<usize, String> {
     let s = crate::i18n::strings(crate::i18n::Lang::En);
     transfer_trees(
@@ -570,7 +571,6 @@ fn carry_with(
 
 #[test]
 fn replacing_a_folder_merges_it_and_keeps_what_only_the_destination_had() {
-    use crate::archive_ops::Answer;
     for copy in [false, true] {
         let room = Room::new();
         for (path, text) in [
@@ -603,7 +603,6 @@ fn replacing_a_folder_merges_it_and_keeps_what_only_the_destination_had() {
 
 #[test]
 fn replacing_a_folder_with_itself_leaves_it_alone() {
-    use crate::archive_ops::Answer;
     for copy in [false, true] {
         let room = populated();
         let before = std::fs::read_dir(room.path("nested")).unwrap().count();
@@ -631,7 +630,6 @@ fn replacing_a_folder_with_itself_leaves_it_alone() {
 #[cfg(windows)]
 #[test]
 fn a_folder_with_a_file_in_use_is_not_half_moved() {
-    use crate::archive_ops::Answer;
     use std::os::windows::fs::OpenOptionsExt;
     let room = Room::new();
     std::fs::create_dir_all(room.path("from/box")).unwrap();
