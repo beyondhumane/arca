@@ -362,7 +362,8 @@ pub(crate) const RELEASES_API: &str =
     "https://api.github.com/repos/beyondhumane/arca/releases/latest";
 pub(crate) const RELEASES_PREVIEW_API: &str =
     "https://api.github.com/repos/beyondhumane/arca/releases?per_page=1";
-/// Where a copy that cannot update itself is sent instead.
+/// The page opened for the notes when the announced tag cannot go into an
+/// address.
 pub(crate) const RELEASES_PAGE: &str = "https://github.com/beyondhumane/arca/releases/latest";
 
 /// The version this copy says it is. A preview build is told its own name,
