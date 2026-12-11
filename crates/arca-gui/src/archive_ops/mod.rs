@@ -26,7 +26,7 @@ pub(crate) use io::*;
 pub(crate) use repair::{repairable, repaired_name};
 
 use crate::i18n::Strings;
-use crate::{archive_stem, detect, human, moved_name, sum_for, Format, INSTALLER_LIMIT};
+use crate::{archive_stem, detect, human, moved_name, name_of, sum_for, Format, INSTALLER_LIMIT};
 use arca_core::{Codec, Level};
 use std::collections::HashSet;
 use std::fs;
@@ -255,7 +255,7 @@ pub(crate) fn download_update(
     installer: &str,
     sums: &str,
     s: &'static Strings,
-    notify: &(dyn Fn(usize, usize, &str) -> bool + Sync),
+    notify: Notify<'_>,
 ) -> std::result::Result<PathBuf, String> {
     use sha2::{Digest, Sha256};
 
@@ -405,23 +405,24 @@ fn replace_binary(new: &Path, target: &Path) -> std::io::Result<()> {
 pub(crate) fn run_job_blocking(
     job: Job,
     s: &'static Strings,
-    // Told how far along this is, and answers whether to carry on. False is
-    // somebody pressing stop.
-    notify: &(dyn Fn(usize, usize, &str) -> bool + Sync),
+    notify: Notify<'_>,
     ask: &dyn Fn(&Path) -> Answer,
 ) -> std::result::Result<String, String> {
-    let mutation = match &job {
-        Job::Password { archive, .. }
-        | Job::Delete { archive, .. }
+    let (mutation, entries) = match &job {
+        Job::Password { archive, .. } | Job::Comment { archive, .. } => (Some(archive), false),
+        Job::Delete { archive, .. }
         | Job::Rename { archive, .. }
         | Job::Move { archive, .. }
         | Job::NewFolder { archive, .. }
-        | Job::Add { archive, .. }
-        | Job::Comment { archive, .. } => Some(archive),
-        _ => None,
+        | Job::Add { archive, .. } => (Some(archive), true),
+        _ => (None, false),
     };
-    if let Some(format) = mutation.and_then(|p| detect(p)).filter(|f| !f.can_write()) {
+    let format = mutation.and_then(|p| detect(p));
+    if let Some(format) = format.filter(|f| !f.can_write()) {
         return Err(format.read_only().to_string());
+    }
+    if entries && !format.is_some_and(editable) {
+        return Err(s.only_archives_change.to_string());
     }
     match job {
         Job::Extract {
@@ -498,10 +499,7 @@ pub(crate) fn run_job_blocking(
                     notify,
                 )
             })?;
-            let name = archive
-                .file_name()
-                .map(|x| x.to_string_lossy().to_string())
-                .unwrap_or_default();
+            let name = name_of(&archive);
             Ok(fill(
                 if new.is_some() {
                     s.password_set
@@ -519,9 +517,6 @@ pub(crate) fn run_job_blocking(
             names,
             password,
         } => {
-            if !detect(&archive).is_some_and(editable) {
-                return Err(s.only_archives_change.to_string());
-            }
             let doomed: HashSet<String> = names.into_iter().collect();
             rewrite_zip(&archive, |temp| {
                 edit::remove_entries(
@@ -546,10 +541,7 @@ pub(crate) fn run_job_blocking(
             let total = arca_core::volumes::open(&archive)
                 .and_then(|source| Ok(source.len()?))
                 .unwrap_or(0);
-            let name = dest
-                .file_name()
-                .map(|x| x.to_string_lossy().to_string())
-                .unwrap_or_default();
+            let name = name_of(&dest);
             // Staged rather than created in place: the destination can be the
             // archive itself under another spelling of its path, and creating
             // it would truncate the only copy before a byte had been read.
@@ -599,9 +591,6 @@ pub(crate) fn run_job_blocking(
             folder,
             password,
         } => {
-            if !detect(&archive).is_some_and(editable) {
-                return Err(s.only_archives_change.to_string());
-            }
             // A folder answers to two spellings: some tools file an entry for
             // the folder itself with a slash on the end, others only file what
             // is inside it. Both have to move, and neither can be assumed.
@@ -682,9 +671,6 @@ pub(crate) fn run_job_blocking(
             level,
             password,
         } => {
-            if !detect(&archive).is_some_and(editable) {
-                return Err(s.only_archives_change.to_string());
-            }
             if inputs.is_empty() {
                 return Err(s.nothing_to_do.to_string());
             }
@@ -740,9 +726,6 @@ pub(crate) fn run_job_blocking(
             moves,
             password,
         } => {
-            if !detect(&archive).is_some_and(editable) {
-                return Err(s.only_archives_change.to_string());
-            }
             // All of them in one pass. Moving is renaming with a different
             // folder in front, and renaming is a rewrite of the whole archive:
             // five files moved one at a time would be five rewrites.
@@ -763,9 +746,6 @@ pub(crate) fn run_job_blocking(
             name,
             password,
         } => {
-            if !detect(&archive).is_some_and(editable) {
-                return Err(s.only_archives_change.to_string());
-            }
             let extra = [arca_zip::Addition {
                 // No file behind it: a folder in a zip is a name and nothing
                 // else.

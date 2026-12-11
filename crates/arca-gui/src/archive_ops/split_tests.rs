@@ -1,13 +1,7 @@
 use super::*;
-use crate::test_support::Room;
+use crate::test_support::{replace, Room, GO};
 use arca_core::volumes::part_path;
 use arca_core::Error;
-
-const GO: &(dyn Fn(usize, usize, &str) -> bool + Sync) = &|_, _, _| true;
-
-fn replace(_: &Path) -> Answer {
-    Answer::Replace
-}
 
 fn noise(len: usize) -> Vec<u8> {
     let mut state = 0x2468_ace1u32;
@@ -124,7 +118,7 @@ fn a_stop_leaves_no_part_behind() {
     let (source, _) = sample(&room);
     let out = room.path("stopped.zip");
     let before = names(&room.0);
-    let stop: &(dyn Fn(usize, usize, &str) -> bool + Sync) = &|done, _, _| done == 0;
+    let stop: Notify<'_> = &|done, _, _| done == 0;
     let result = compress_split(
         &out,
         Some(4096),

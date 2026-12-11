@@ -15,6 +15,10 @@ use std::sync::mpsc::Sender;
 
 pub(crate) const BUF: usize = 256 * 1024;
 
+/// Told how far along a job is, and answers whether to carry on. False is
+/// somebody pressing stop.
+pub(super) type Notify<'a> = &'a (dyn Fn(usize, usize, &str) -> bool + Sync);
+
 // Bytes of one entry between two looks at "carry on?". Progress is otherwise
 // only reported between entries, so one huge file would be written to the end
 // whatever the answer was.
@@ -22,7 +26,7 @@ const STEP: u64 = 4 << 20;
 
 struct Watched<'a, W: Write> {
     inner: W,
-    notify: &'a (dyn Fn(usize, usize, &str) -> bool + Sync),
+    notify: Notify<'a>,
     progress: (usize, usize, &'a str),
     since: u64,
     cancelled: bool,
@@ -58,7 +62,7 @@ impl<W: Write> Write for Watched<'_, W> {
 fn unpack(
     path: &Path,
     (mtime, mode): (Option<i64>, Option<u32>),
-    notify: &(dyn Fn(usize, usize, &str) -> bool + Sync),
+    notify: Notify<'_>,
     progress: (usize, usize, &str),
     fill: impl FnOnce(&mut dyn Write) -> arca_core::Result<u64>,
 ) -> arca_core::Result<u64> {
@@ -87,8 +91,16 @@ fn unpack(
 }
 
 pub(crate) fn open_source(archive: &Path, format: Format) -> arca_core::Result<Box<dyn Read>> {
+    source_with(archive, format, arca_stream::open)
+}
+
+pub(super) fn source_with(
+    archive: &Path,
+    format: Format,
+    stream: fn(&Path, Format) -> arca_core::Result<Box<dyn Read + Send>>,
+) -> arca_core::Result<Box<dyn Read>> {
     if arca_stream::handles(format) {
-        return Ok(arca_stream::open(archive, format)?);
+        return Ok(stream(archive, format)?);
     }
     let f = BufReader::with_capacity(BUF, arca_core::volumes::open(archive)?);
     Ok(match format {
@@ -102,18 +114,14 @@ pub(crate) fn open_source(archive: &Path, format: Format) -> arca_core::Result<B
 pub(crate) struct Paced<'a, R> {
     inner: R,
     name: &'a str,
-    notify: &'a (dyn Fn(usize, usize, &str) -> bool + Sync),
+    notify: Notify<'a>,
     at: (usize, usize),
     since: u64,
     stopped: bool,
 }
 
 impl<'a, R: Read> Paced<'a, R> {
-    pub(crate) fn new(
-        inner: R,
-        name: &'a str,
-        notify: &'a (dyn Fn(usize, usize, &str) -> bool + Sync),
-    ) -> Self {
+    pub(crate) fn new(inner: R, name: &'a str, notify: Notify<'a>) -> Self {
         Self {
             inner,
             name,
@@ -157,10 +165,17 @@ impl<R: Read> Read for Paced<'_, R> {
     }
 }
 
-fn staged_path(out: &Path) -> PathBuf {
+pub(super) fn beside(out: &Path, tag: &str) -> PathBuf {
     let mut name = out.file_name().unwrap_or_default().to_os_string();
-    name.push(".arca-new");
+    name.push(tag);
     out.with_file_name(name)
+}
+
+pub(super) fn synced(out: BufWriter<File>) -> arca_core::Result<()> {
+    out.into_inner()
+        .map_err(|e| arca_core::Error::Io(e.into_error()))?
+        .sync_all()?;
+    Ok(())
 }
 
 // Written under a temporary name beside `out` and renamed once complete, so a
@@ -188,7 +203,7 @@ fn staged_parts<T>(
 pub(crate) fn list_entries(
     archive: &Path,
     password: Option<&str>,
-    notify: &(dyn Fn(usize, usize, &str) -> bool + Sync),
+    notify: Notify<'_>,
 ) -> arca_core::Result<(Vec<Entry>, Vec<String>)> {
     let Some(format) = detect(archive) else {
         return Err(arca_core::Error::Unsupported(format!(
@@ -251,7 +266,7 @@ pub(crate) fn list_entries(
 pub(crate) fn listing(
     archive: &Path,
     password: Option<&str>,
-    notify: &(dyn Fn(usize, usize, &str) -> bool + Sync),
+    notify: Notify<'_>,
     comment_label: &str,
 ) -> arca_core::Result<(Vec<Entry>, Vec<String>, Option<super::Comments>)> {
     if detect(archive).map(|f| f.container()) == Some(Container::Zip) {
@@ -328,7 +343,7 @@ pub(crate) fn prove_password(archive: &Path, password: &str) -> arca_core::Resul
 pub(crate) fn check_access(
     archive: &Path,
     password: Option<&str>,
-    notify: &(dyn Fn(usize, usize, &str) -> bool + Sync),
+    notify: Notify<'_>,
 ) -> arca_core::Result<()> {
     match container_of(archive) {
         Some(Container::Rar) => {
@@ -352,7 +367,7 @@ pub(crate) fn check_access(
             zip_access(archive, a.entries(), password)
         }
         Some(_) => Ok(()),
-        None => Err(arca_core::Error::Unsupported("unknown format".into())),
+        None => Err(unknown()),
     }
 }
 
@@ -384,7 +399,7 @@ pub(crate) fn rewrite_zip<T>(
     archive: &Path,
     write: impl FnOnce(&Path) -> arca_core::Result<T>,
 ) -> std::result::Result<T, String> {
-    let temp = staged_path(archive);
+    let temp = beside(archive, ".arca-new");
     let value = write(&temp).map_err(|e| {
         let _ = fs::remove_file(&temp);
         e.to_string()
@@ -405,11 +420,9 @@ pub(crate) fn read_entry(
     index: usize,
     out: &mut Vec<u8>,
     password: Option<&str>,
-    notify: &(dyn Fn(usize, usize, &str) -> bool + Sync),
+    notify: Notify<'_>,
 ) -> arca_core::Result<()> {
-    let Some(format) = detect(archive) else {
-        return Err(arca_core::Error::Unsupported("unknown format".into()));
-    };
+    let format = detect(archive).ok_or_else(unknown)?;
     match format.container() {
         Container::SevenZ => {
             let mut a = arca_7z::SevenZArchive::open(arca_core::volumes::open(archive)?, password)?;
@@ -482,11 +495,26 @@ fn listed_index(entry: &Entry, entries: &[Entry], kind: &str) -> arca_core::Resu
     Ok(index)
 }
 
+fn alone(entry: &Entry, entries: &[Entry], kind: &str) -> arca_core::Result<(usize, Vec<bool>)> {
+    let index = listed_index(entry, entries, kind)?;
+    let mut wanted = vec![false; entries.len()];
+    wanted[index] = true;
+    Ok((index, wanted))
+}
+
+fn overwrite(_: &Path) -> arca_core::extraction::Conflict {
+    arca_core::extraction::Conflict::Overwrite
+}
+
+fn unknown() -> arca_core::Error {
+    arca_core::Error::Unsupported("unknown format".into())
+}
+
 pub(crate) fn extract_one(
     archive: &Path,
     entry: &Entry,
     password: Option<&str>,
-    notify: &(dyn Fn(usize, usize, &str) -> bool + Sync),
+    notify: Notify<'_>,
 ) -> arca_core::Result<PathBuf> {
     let room = fs::canonicalize(std::env::temp_dir())?
         .join("Arca")
@@ -501,55 +529,37 @@ pub(crate) fn extract_one_into(
     archive: &Path,
     entry: &Entry,
     password: Option<&str>,
-    notify: &(dyn Fn(usize, usize, &str) -> bool + Sync),
+    notify: Notify<'_>,
 ) -> arca_core::Result<PathBuf> {
-    let Some(format) = detect(archive) else {
-        return Err(arca_core::Error::Unsupported("unknown format".into()));
-    };
+    let format = detect(archive).ok_or_else(unknown)?;
     match format.container() {
         Container::Rar => {
             let a = arca_rar::RarArchive::open_with_progress(archive, password, notify)?;
-            let index = listed_index(entry, a.entries(), "RAR")?;
-            let mut wanted = vec![false; a.entries().len()];
-            wanted[index] = true;
-            a.extract(room, &wanted, password, notify, &|_| {
-                arca_core::extraction::Conflict::Overwrite
-            })?;
+            let (_, wanted) = alone(entry, a.entries(), "RAR")?;
+            a.extract(room, &wanted, password, notify, &overwrite)?;
             Ok(room.join(arca_core::safe_name(&entry.name)?))
         }
         Container::Iso => {
             let a = arca_iso::IsoArchive::open(archive)?;
-            let index = listed_index(entry, a.entries(), "ISO")?;
-            let mut wanted = vec![false; a.entries().len()];
-            wanted[index] = true;
-            a.extract(room, &wanted, &|_, _, _| true, &|_| {
-                arca_core::extraction::Conflict::Overwrite
-            })?;
+            let (_, wanted) = alone(entry, a.entries(), "ISO")?;
+            a.extract(room, &wanted, &|_, _, _| true, &overwrite)?;
             Ok(room.join(arca_core::safe_name(&entry.name)?))
         }
         Container::Extra => {
             let a = arca_extra::ExtraArchive::open(archive, format)?;
-            let index = listed_index(entry, a.entries(), format.label())?;
-            let mut wanted = vec![false; a.entries().len()];
-            wanted[index] = true;
+            let (index, mut wanted) = alone(entry, a.entries(), format.label())?;
             if let Some(arca_extra::Link::Hard(target)) = a.link(index) {
                 if let Some(source) = a.entries().iter().position(|e| e.name == target) {
                     wanted[source] = true;
                 }
             }
-            a.extract(room, &wanted, notify, &|_| {
-                arca_core::extraction::Conflict::Overwrite
-            })?;
+            a.extract(room, &wanted, notify, &overwrite)?;
             Ok(room.join(arca_core::safe_name(&entry.name)?))
         }
         Container::Disk => {
             let a = arca_disk::DiskArchive::open(archive, format)?;
-            let index = listed_index(entry, a.entries(), format.label())?;
-            let mut wanted = vec![false; a.entries().len()];
-            wanted[index] = true;
-            a.extract(room, &wanted, notify, &|_| {
-                arca_core::extraction::Conflict::Overwrite
-            })?;
+            let (_, wanted) = alone(entry, a.entries(), format.label())?;
+            a.extract(room, &wanted, notify, &overwrite)?;
             Ok(room.join(arca_core::safe_name(&entry.name)?))
         }
         Container::SevenZ => {
@@ -559,8 +569,10 @@ pub(crate) fn extract_one_into(
             let mut destination = arca_core::extraction::Destination::new(room);
             a.extract(
                 &[index],
+                // This callback runs only after encrypted content has been validated.
                 &mut |_, e, reader| {
-                    write_sevenz_entry(&mut destination, e, reader, &|_| Answer::Replace)
+                    destination
+                        .write_entry(&e.name, e.is_dir, e.mtime, reader, &mut overwrite)
                         .map(|_| ())
                 },
                 &mut |p| notify(p.entries_done, p.entries_total, p.name),
@@ -576,7 +588,7 @@ pub(crate) fn extract_one_into(
                 false,
                 None,
                 &mut source,
-                &mut |_| arca_core::extraction::Conflict::Overwrite,
+                &mut overwrite,
             );
             source.check(result)?;
             Ok(path)
@@ -747,8 +759,7 @@ pub(crate) fn dest_path(
     if is_dir {
         return Ok(None);
     }
-    if !path.exists() && !claimed.contains(&arca_core::extraction::claim_key(&path)) {
-        claimed.insert(arca_core::extraction::claim_key(&path));
+    if !path.exists() && claimed.insert(arca_core::extraction::claim_key(&path)) {
         return Ok(Some(path));
     }
     let chosen = match ask(&path) {
@@ -818,23 +829,6 @@ pub(crate) fn creation_output(
     }
 }
 
-fn write_sevenz_entry(
-    destination: &mut arca_core::extraction::Destination,
-    entry: &Entry,
-    reader: &mut dyn Read,
-    ask: &dyn Fn(&Path) -> Answer,
-) -> arca_core::Result<u64> {
-    // This callback runs only after encrypted content has been validated.
-    write_entry(
-        destination,
-        &entry.name,
-        entry.is_dir,
-        entry.mtime,
-        reader,
-        ask,
-    )
-}
-
 fn write_entry(
     destination: &mut arca_core::extraction::Destination,
     name: &str,
@@ -864,7 +858,7 @@ pub(crate) fn extract(
     archive: &Path,
     dest: &Path,
     wanted: &[bool],
-    notify: &(dyn Fn(usize, usize, &str) -> bool + Sync),
+    notify: Notify<'_>,
     ask: &dyn Fn(&Path) -> Answer,
     password: Option<&str>,
 ) -> arca_core::Result<u64> {
@@ -887,35 +881,30 @@ pub(crate) fn extract_reporting(
     archive: &Path,
     dest: &Path,
     wanted: &[bool],
-    // Told how far along this is, and answers whether to carry on. False is
-    // somebody pressing stop.
-    notify: &(dyn Fn(usize, usize, &str) -> bool + Sync),
+    notify: Notify<'_>,
     ask: &dyn Fn(&Path) -> Answer,
     password: Option<&str>,
     links_left_out: &mut usize,
 ) -> arca_core::Result<u64> {
-    let Some(format) = detect(archive) else {
-        return Err(arca_core::Error::Unsupported("unknown format".into()));
-    };
+    let format = detect(archive).ok_or_else(unknown)?;
+    let mut answer = |path: &Path| conflict_of(ask(path));
     if format.container() == Container::Rar {
         let a = arca_rar::RarArchive::open_with_progress(archive, password, notify)?;
-        return a.extract(dest, wanted, password, notify, &|path| {
-            conflict_of(ask(path))
-        });
+        return a.extract(dest, wanted, password, notify, &answer);
     }
     if format == Format::Iso {
         let a = arca_iso::IsoArchive::open_with_progress(archive, notify)?;
-        return a.extract(dest, wanted, notify, &|path| conflict_of(ask(path)));
+        return a.extract(dest, wanted, notify, &answer);
     }
     if format.container() == Container::Extra {
         let a = arca_extra::ExtraArchive::open_with_progress(archive, format, notify)?;
-        let done = a.extract(dest, wanted, notify, &|path| conflict_of(ask(path)))?;
+        let done = a.extract(dest, wanted, notify, &answer)?;
         *links_left_out = done.refused.len();
         return Ok(done.bytes);
     }
     if format.container() == Container::Disk {
         let a = arca_disk::DiskArchive::open_with_progress(archive, format, notify)?;
-        let done = a.extract(dest, wanted, notify, &|path| conflict_of(ask(path)))?;
+        let done = a.extract(dest, wanted, notify, &answer)?;
         *links_left_out = done.refused.len();
         return Ok(done.bytes);
     }
@@ -934,8 +923,10 @@ pub(crate) fn extract_reporting(
                 .collect();
             a.extract(
                 &indices,
+                // This callback runs only after encrypted content has been validated.
                 &mut |_, e, reader| {
-                    bytes += write_sevenz_entry(&mut destination, e, reader, ask)?;
+                    bytes +=
+                        write_entry(&mut destination, &e.name, e.is_dir, e.mtime, reader, ask)?;
                     Ok(())
                 },
                 &mut |p| notify(p.entries_done, p.entries_total, p.name),
@@ -1019,7 +1010,6 @@ pub(crate) fn extract_reporting(
         | Container::TarZst => {
             let mut r = TarReader::new(open_source(archive, format)?);
             let mut destination = arca_core::extraction::Destination::new(dest);
-            let mut answer = |path: &Path| conflict_of(ask(path));
             let total = wanted.len();
             let mut i = 0usize;
             while let Some(e) = r.next_entry()? {
@@ -1066,34 +1056,35 @@ pub(crate) fn extract_reporting(
     Ok(bytes)
 }
 
+/// Which of `entries` are in `only`, or none picked out when there is no
+/// `only`, which the readers take as all of them.
+fn named(entries: &[Entry], only: Option<&HashSet<String>>) -> Vec<bool> {
+    only.map_or_else(Vec::new, |set| {
+        entries.iter().map(|e| set.contains(&e.name)).collect()
+    })
+}
+
 pub(crate) fn test_archive(
     archive: &Path,
     only: Option<&HashSet<String>>,
     password: Option<&str>,
-    // Told how far along this is, and answers whether to carry on. False is
-    // somebody pressing stop.
-    notify: &(dyn Fn(usize, usize, &str) -> bool + Sync),
+    notify: Notify<'_>,
 ) -> arca_core::Result<(usize, Vec<String>)> {
-    let Some(format) = detect(archive) else {
-        return Err(arca_core::Error::Unsupported("unknown format".into()));
-    };
+    let format = detect(archive).ok_or_else(unknown)?;
     let mut good = 0usize;
     let mut bad = Vec::new();
 
     match format.container() {
         Container::SevenZ => {
             let mut a = arca_7z::SevenZArchive::open(arca_core::volumes::open(archive)?, password)?;
-            let indices: Vec<_> = a
-                .entries()
-                .iter()
-                .enumerate()
-                .filter(|(_, e)| only.is_none_or(|set| set.contains(&e.name)))
-                .map(|(i, _)| i)
-                .collect();
-            if only.is_none() {
-                a.test(&mut |p| notify(p.entries_done, p.entries_total, p.name))?;
-                good = a.entries().iter().filter(|e| !e.is_dir).count();
-            } else {
+            if let Some(set) = only {
+                let indices: Vec<_> = a
+                    .entries()
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, e)| set.contains(&e.name))
+                    .map(|(i, _)| i)
+                    .collect();
                 a.extract(
                     &indices,
                     &mut |_, e, reader| {
@@ -1103,6 +1094,9 @@ pub(crate) fn test_archive(
                     },
                     &mut |p| notify(p.entries_done, p.entries_total, p.name),
                 )?;
+            } else {
+                a.test(&mut |p| notify(p.entries_done, p.entries_total, p.name))?;
+                good = a.entries().iter().filter(|e| !e.is_dir).count();
             }
         }
         Container::Rar => {
@@ -1112,27 +1106,15 @@ pub(crate) fn test_archive(
         }
         Container::Iso => {
             let a = arca_iso::IsoArchive::open_with_progress(archive, notify)?;
-            let wanted: Vec<bool> = match only {
-                Some(set) => a.entries().iter().map(|e| set.contains(&e.name)).collect(),
-                None => Vec::new(),
-            };
-            good = a.test(&wanted, notify)?;
+            good = a.test(&named(a.entries(), only), notify)?;
         }
         Container::Extra => {
             let a = arca_extra::ExtraArchive::open_with_progress(archive, format, notify)?;
-            let wanted: Vec<bool> = match only {
-                Some(set) => a.entries().iter().map(|e| set.contains(&e.name)).collect(),
-                None => Vec::new(),
-            };
-            good = a.test(&wanted, notify)?;
+            good = a.test(&named(a.entries(), only), notify)?;
         }
         Container::Disk => {
             let a = arca_disk::DiskArchive::open_with_progress(archive, format, notify)?;
-            let wanted: Vec<bool> = match only {
-                Some(set) => a.entries().iter().map(|e| set.contains(&e.name)).collect(),
-                None => Vec::new(),
-            };
-            good = a.test(&wanted, notify)?;
+            good = a.test(&named(a.entries(), only), notify)?;
         }
         Container::Zip => {
             let mut a = ZipArchive::open(arca_core::volumes::open(archive)?)?;
@@ -1232,7 +1214,7 @@ impl RarSourceLimits {
 pub(crate) fn collect_rar_sources(
     inputs: &[PathBuf],
     limits: &RarSourceLimits,
-    notify: &(dyn Fn(usize, usize, &str) -> bool + Sync),
+    notify: Notify<'_>,
 ) -> arca_core::Result<Vec<arca_rar::Source>> {
     struct Pending {
         path: PathBuf,
@@ -1241,7 +1223,7 @@ pub(crate) fn collect_rar_sources(
 
     struct Walk<'a> {
         limits: &'a RarSourceLimits,
-        notify: &'a (dyn Fn(usize, usize, &str) -> bool + Sync),
+        notify: Notify<'a>,
         out: Vec<arca_rar::Source>,
         pending: Vec<Pending>,
         total_bytes: u64,
@@ -1434,9 +1416,7 @@ pub(crate) fn compress(
     format: Format,
     codec: Codec,
     level: Level,
-    // Told how far along this is, and answers whether to carry on. False is
-    // somebody pressing stop.
-    notify: &(dyn Fn(usize, usize, &str) -> bool + Sync),
+    notify: Notify<'_>,
     encryption: (Option<&str>, bool),
 ) -> arca_core::Result<(u64, u64)> {
     compress_split(out, None, inputs, format, codec, level, notify, encryption)
@@ -1452,7 +1432,7 @@ pub(crate) fn compress_split(
     format: Format,
     codec: Codec,
     level: Level,
-    notify: &(dyn Fn(usize, usize, &str) -> bool + Sync),
+    notify: Notify<'_>,
     encryption: (Option<&str>, bool),
 ) -> arca_core::Result<(u64, u64)> {
     let codecs = (
@@ -1487,7 +1467,7 @@ pub(crate) fn compress_with(
     format: Format,
     (codec, sevenz, rar): (Codec, arca_7z::Compression, super::RarExtras),
     level: Level,
-    notify: &(dyn Fn(usize, usize, &str) -> bool + Sync),
+    notify: Notify<'_>,
     encryption: (Option<&str>, bool),
 ) -> arca_core::Result<(u64, u64)> {
     if format == Format::Iso || detect(out) == Some(Format::Iso) {
@@ -1610,7 +1590,7 @@ pub(crate) fn compress_with(
             fn tar_into<W: Write>(
                 sink: W,
                 (files, links): (&[(PathBuf, String)], &[Link]),
-                notify: &(dyn Fn(usize, usize, &str) -> bool + Sync),
+                notify: Notify<'_>,
                 bytes: &mut u64,
             ) -> arca_core::Result<W> {
                 let mut w = TarWriter::new(sink);
@@ -1639,14 +1619,10 @@ pub(crate) fn compress_with(
             }
             let sources = (files.as_slice(), links.as_slice());
             staged_parts(out, volume, |raw| {
-                if format == Format::TarGz {
-                    let gz = arca_stream::gzip(raw, level)?;
-                    tar_into(gz, sources, notify, &mut source_bytes)?
-                        .finish()?
-                        .flush()?;
-                } else {
-                    tar_into(raw, sources, notify, &mut source_bytes)?.flush()?;
-                }
+                let packed = super::edit::Packed::new(raw, format, level)?;
+                tar_into(packed, sources, notify, &mut source_bytes)?
+                    .finish()?
+                    .flush()?;
                 Ok(())
             })?
             .1
@@ -1820,22 +1796,8 @@ mod tests {
 
     fn listed(name: &str, offset: u64) -> Entry {
         Entry {
-            raw_name: name.as_bytes().to_vec(),
-            utf8: true,
-            name: name.to_string(),
-            size: 0,
-            compressed_size: 0,
-            method: arca_core::Method::Store,
-            crc32: None,
-            is_dir: false,
-            mtime: None,
-            created: None,
-            accessed: None,
-            attributes: 0,
             offset,
-            encrypted: false,
-            zipcrypto: false,
-            aes_strength: None,
+            ..crate::test_support::entry(name, false, 0)
         }
     }
 

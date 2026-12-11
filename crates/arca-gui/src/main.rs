@@ -136,12 +136,12 @@ mod tests {
     }
 
     #[test]
-    fn la_respuesta_de_la_release_da_version_instalador_y_sumas() {
+    fn the_release_reply_gives_the_version_installer_and_sums() {
         let reply = r#"{"url":"https://api.github.com/x","tag_name":"v0.6.2","assets":[
             {"name":"SHA256SUMS.txt","browser_download_url":"https://github.com/beyondhumane/arca/releases/download/v0.6.2/SHA256SUMS.txt"},
             {"name":"arca-setup-0.6.2-x86_64.exe","browser_download_url":"https://github.com/beyondhumane/arca/releases/download/v0.6.2/arca-setup-0.6.2-x86_64.exe"},
             {"name":"arca-v0.6.2-linux-x86_64.tar.gz","browser_download_url":"https://github.com/beyondhumane/arca/releases/download/v0.6.2/arca-v0.6.2-linux-x86_64.tar.gz"}]}"#;
-        let r = release_of(reply).expect("una release");
+        let r = release_of(reply).expect("a release");
         assert_eq!(r.tag, "v0.6.2");
         // The file picked is the one for the machine running the test.
         let expected = match std::env::consts::OS {
@@ -156,35 +156,35 @@ mod tests {
     }
 
     #[test]
-    fn una_direccion_que_no_sea_la_nuestra_no_se_acepta() {
+    fn an_address_that_is_not_ours_is_refused() {
         let reply = r#"{"tag_name":"v9.9.9","assets":[
             {"browser_download_url":"https://evil.example/arca-setup-9.9.9-x86_64.exe"},
             {"browser_download_url":"http://github.com/beyondhumane/arca/releases/download/v9/arca-setup-9-x86_64.exe"},
             {"browser_download_url":"https://github.com/otro/arca/releases/download/v9/arca-setup-9-x86_64.exe"},
             {"browser_download_url":"https://github.com/beyondhumane/arca/releases/download/v9/SHA256SUMS.txt"}]}"#;
-        let r = release_of(reply).expect("una release");
+        let r = release_of(reply).expect("a release");
         assert_eq!(r.tag, "v9.9.9");
         assert!(
             r.installer.is_none(),
-            "ni otro dominio, ni sin cifrar, ni otro repositorio"
+            "no other domain, no plain HTTP, no other repository"
         );
-        assert!(r.sums.is_some(), "la nuestra si");
+        assert!(r.sums.is_some(), "ours is");
     }
 
-    // `sha256sum` escribe dos espacios para lo que leyo como texto y espacio y
-    // asterisco para lo que leyo como binario. Las mitades de Windows de
-    // nuestras propias releases salen con el asterisco.
+    // `sha256sum` writes two spaces for what it read as text, and a space and
+    // an asterisk for what it read as binary. The Windows halves of our own
+    // releases come out with the asterisk.
     #[test]
-    fn la_suma_se_encuentra_con_las_dos_escrituras() {
+    fn the_sum_is_found_either_way_it_is_written() {
         let listing = "\
 8c0a3844b53278b6fb1557c2cdc28f5c6b0a2eaf29e6214a734798d81473b5f3  arca-v0.6.1-linux-x86_64.tar.gz
 c76ecf12e8e05b8f4730fb9933450ea121fe1ce3699ab9b7d20b058f872815f4 *arca-setup-0.6.1-x86_64.exe
 ";
-        let binario = sum_for(listing, "arca-setup-0.6.1-x86_64.exe").expect("la del exe");
-        assert_eq!(binario[0], 0xc7);
-        assert_eq!(binario[31], 0xf4);
-        let texto = sum_for(listing, "arca-v0.6.1-linux-x86_64.tar.gz").expect("la del tar");
-        assert_eq!(texto[0], 0x8c);
+        let binary = sum_for(listing, "arca-setup-0.6.1-x86_64.exe").expect("the exe sum");
+        assert_eq!(binary[0], 0xc7);
+        assert_eq!(binary[31], 0xf4);
+        let text = sum_for(listing, "arca-v0.6.1-linux-x86_64.tar.gz").expect("the tar sum");
+        assert_eq!(text[0], 0x8c);
         assert!(sum_for(listing, "arca-setup-0.6.2-x86_64.exe").is_none());
     }
 
@@ -223,13 +223,13 @@ c76ecf12e8e05b8f4730fb9933450ea121fe1ce3699ab9b7d20b058f872815f4 *arca-setup-0.6
         assert_eq!(after.window, before.window);
         assert_eq!(
             after.recent, before.recent,
-            "y una coma en un nombre no parte nada"
+            "and a comma in a name splits nothing"
         );
         for (which, name) in Columns::ALL {
             assert_eq!(
                 after.columns.on(which),
                 before.columns.on(which),
-                "la columna {name}"
+                "the {name} column"
             );
         }
     }
@@ -356,10 +356,6 @@ c76ecf12e8e05b8f4730fb9933450ea121fe1ce3699ab9b7d20b058f872815f4 *arca-setup-0.6
         );
     }
 
-    // A folder keeps its whole name and a file loses its extension, and the
-    // shell extension has a copy of this that has to agree.
-    // Which way the sort mark points is a sign, and a sign is the one thing you
-    // cannot check by looking at a screenshot of a list with one row in it.
     #[test]
     fn the_clock_reads_as_a_clock() {
         assert_eq!(clock(0.0), "0:00");
@@ -373,8 +369,6 @@ c76ecf12e8e05b8f4730fb9933450ea121fe1ce3699ab9b7d20b058f872815f4 *arca-setup-0.6
         assert_eq!(clock(f64::INFINITY), "0:00");
     }
 
-    // The path row is the one place the window can run out of width, and it did:
-    // a deep folder pushed the trail out over the count at the other end.
     #[test]
     fn every_part_of_one_set_is_extracted_once() {
         let picked = |names: &[&str]| -> Vec<String> {

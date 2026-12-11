@@ -101,25 +101,7 @@ pub fn children_of(entries: &[Entry], dir: &str) -> Vec<Row> {
                 if e.is_dir {
                     folders.entry(rest.to_string()).or_insert((0, 0, 0, None)).3 = Some(i);
                 } else {
-                    files.push(Row {
-                        label: rest.to_string(),
-                        path: full.clone(),
-                        kind: kind_of(rest, false),
-                        is_dir: false,
-                        entry: Some(i),
-                        size: e.size,
-                        packed: e.compressed_size,
-                        method: e.method.name(),
-                        encrypted: e.encrypted,
-                        zipcrypto: e.zipcrypto,
-                        count: 0,
-                        mtime: e.mtime,
-                        created: e.created,
-                        accessed: e.accessed,
-                        attributes: e.attributes,
-                        crc32: e.crc32,
-                        up: false,
-                    });
+                    files.push(file_row(i, e, rest.to_string(), 0, full.clone()));
                 }
             }
         }
@@ -130,30 +112,63 @@ pub fn children_of(entries: &[Entry], dir: &str) -> Vec<Row> {
         .map(|(name, (size, packed, count, own))| {
             // A folder made up out of the names under it has no dates of its
             // own; one the archive (or the disk) lists as an entry does.
-            let own = own.map(|i| &entries[i]);
-            Row {
-                path: format!("{dir}{name}/"),
-                label: name,
-                kind: Kind::Dir,
-                is_dir: true,
-                entry: None,
-                size,
-                packed,
-                method: "",
-                encrypted: false,
-                zipcrypto: false,
-                mtime: own.and_then(|e| e.mtime),
-                created: own.and_then(|e| e.created),
-                accessed: own.and_then(|e| e.accessed),
-                attributes: own.map_or(0, |e| e.attributes),
-                crc32: None,
-                count,
-                up: false,
-            }
+            folder_row(dir, name, (size, packed, count), own.map(|i| &entries[i]))
         })
         .collect();
     rows.append(&mut files);
     rows
+}
+
+/// The row of entry `i`, labelled `label`, whose own name starts at `leaf`.
+fn file_row(i: usize, e: &Entry, label: String, leaf: usize, path: String) -> Row {
+    Row {
+        kind: kind_of(&label[leaf..], false),
+        label,
+        path,
+        is_dir: false,
+        entry: Some(i),
+        size: e.size,
+        packed: e.compressed_size,
+        method: e.method.name(),
+        encrypted: e.encrypted,
+        zipcrypto: e.zipcrypto,
+        count: 0,
+        mtime: e.mtime,
+        created: e.created,
+        accessed: e.accessed,
+        attributes: e.attributes,
+        crc32: e.crc32,
+        up: false,
+    }
+}
+
+/// The row of folder `name` under `dir`, with the dates of `own` when the
+/// archive lists the folder as an entry of its own.
+fn folder_row(
+    dir: &str,
+    name: String,
+    (size, packed, count): (u64, u64, usize),
+    own: Option<&Entry>,
+) -> Row {
+    Row {
+        path: format!("{dir}{name}/"),
+        label: name,
+        kind: Kind::Dir,
+        is_dir: true,
+        entry: None,
+        size,
+        packed,
+        method: "",
+        encrypted: false,
+        zipcrypto: false,
+        mtime: own.and_then(|e| e.mtime),
+        created: own.and_then(|e| e.created),
+        accessed: own.and_then(|e| e.accessed),
+        attributes: own.map_or(0, |e| e.attributes),
+        crc32: None,
+        count,
+        up: false,
+    }
 }
 
 /// The leaf of a path: the name at the end, without the folders in front.
@@ -204,49 +219,13 @@ pub fn search_under(entries: &[Entry], dir: &str, needle: &str) -> Vec<Row> {
         if !rest[at..].to_lowercase().contains(needle) {
             continue;
         }
-        files.push(Row {
-            kind: kind_of(&rest[at..], false),
-            label: rest,
-            path: full,
-            is_dir: false,
-            entry: Some(i),
-            size: e.size,
-            packed: e.compressed_size,
-            method: e.method.name(),
-            encrypted: e.encrypted,
-            zipcrypto: e.zipcrypto,
-            count: 0,
-            mtime: e.mtime,
-            created: e.created,
-            accessed: e.accessed,
-            attributes: e.attributes,
-            crc32: e.crc32,
-            up: false,
-        });
+        files.push(file_row(i, e, rest, at, full));
     }
 
     let mut rows: Vec<Row> = folders
         .into_iter()
         .filter(|(rel, _)| leaf_of(rel).to_lowercase().contains(needle))
-        .map(|(rel, (size, packed, count))| Row {
-            path: format!("{dir}{rel}/"),
-            label: rel,
-            kind: Kind::Dir,
-            is_dir: true,
-            entry: None,
-            size,
-            packed,
-            method: "",
-            encrypted: false,
-            zipcrypto: false,
-            mtime: None,
-            created: None,
-            accessed: None,
-            attributes: 0,
-            crc32: None,
-            count,
-            up: false,
-        })
+        .map(|(rel, held)| folder_row(dir, rel, held, None))
         .collect();
     rows.append(&mut files);
     rows
@@ -269,31 +248,48 @@ pub fn parent_of(dir: &str) -> String {
     }
 }
 
+/// The folders of an archive, one inside another.
+///
+/// Built from the names alone. A zip is a flat list of paths and a folder in
+/// one may have no entry of its own -- plenty of tools file `a/b/c.txt` and
+/// nothing for `a` or `a/b` -- so every path is walked segment by segment and
+/// what is missing is filled in. The names are held in a sorted map, which is
+/// the order they are drawn in and one less thing to sort later.
+#[derive(Default, Clone)]
+pub struct Folder {
+    pub kids: BTreeMap<String, Folder>,
+}
+
+pub fn folders_of(entries: &[Entry]) -> Folder {
+    let mut root = Folder::default();
+    for e in entries {
+        let full = normalized(e);
+        let dir = if e.is_dir {
+            full.trim_end_matches('/').to_string()
+        } else {
+            match full.rsplit_once('/') {
+                Some((parent, _)) => parent.to_string(),
+                None => continue,
+            }
+        };
+        if dir.is_empty() {
+            continue;
+        }
+        let mut at = &mut root;
+        for seg in dir.split('/') {
+            if seg.is_empty() {
+                continue;
+            }
+            at = at.kids.entry(seg.to_string()).or_default();
+        }
+    }
+    root
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use arca_core::Method;
-
-    fn entry(name: &str, is_dir: bool, size: u64) -> Entry {
-        Entry {
-            raw_name: name.as_bytes().to_vec(),
-            utf8: true,
-            name: name.to_string(),
-            size,
-            compressed_size: size,
-            method: Method::Store,
-            crc32: None,
-            is_dir,
-            mtime: None,
-            created: None,
-            accessed: None,
-            attributes: 0,
-            offset: 0,
-            encrypted: false,
-            zipcrypto: false,
-            aes_strength: None,
-        }
-    }
+    use crate::test_support::entry;
 
     fn corpus() -> Vec<Entry> {
         vec![
@@ -414,70 +410,6 @@ mod tests {
         assert_eq!(kind_of("noextension", false), Kind::Other);
         assert_eq!(kind_of("whatever", true), Kind::Dir);
     }
-}
-
-/// The folders of an archive, one inside another.
-///
-/// Built from the names alone. A zip is a flat list of paths and a folder in
-/// one may have no entry of its own -- plenty of tools file `a/b/c.txt` and
-/// nothing for `a` or `a/b` -- so every path is walked segment by segment and
-/// what is missing is filled in. The names are held in a sorted map, which is
-/// the order they are drawn in and one less thing to sort later.
-#[derive(Default, Clone)]
-pub struct Folder {
-    pub kids: BTreeMap<String, Folder>,
-}
-
-pub fn folders_of(entries: &[Entry]) -> Folder {
-    let mut root = Folder::default();
-    for e in entries {
-        let full = normalized(e);
-        let dir = if e.is_dir {
-            full.trim_end_matches('/').to_string()
-        } else {
-            match full.rsplit_once('/') {
-                Some((parent, _)) => parent.to_string(),
-                None => continue,
-            }
-        };
-        if dir.is_empty() {
-            continue;
-        }
-        let mut at = &mut root;
-        for seg in dir.split('/') {
-            if seg.is_empty() {
-                continue;
-            }
-            at = at.kids.entry(seg.to_string()).or_default();
-        }
-    }
-    root
-}
-
-#[cfg(test)]
-mod folder_tests {
-    use super::*;
-
-    fn entry(name: &str, is_dir: bool) -> Entry {
-        Entry {
-            raw_name: name.as_bytes().to_vec(),
-            utf8: true,
-            name: name.to_string(),
-            size: 0,
-            compressed_size: 0,
-            method: arca_core::Method::Store,
-            mtime: None,
-            crc32: None,
-            is_dir,
-            created: None,
-            accessed: None,
-            attributes: 0,
-            encrypted: false,
-            zipcrypto: false,
-            aes_strength: None,
-            offset: 0,
-        }
-    }
 
     // The folder nobody filed. A zip is under no obligation to carry an entry
     // for a folder, so a tree built only from the ones that are there would
@@ -485,10 +417,10 @@ mod folder_tests {
     #[test]
     fn a_folder_with_no_entry_of_its_own_is_still_in_the_tree() {
         let entries = [
-            entry("a/b/c.txt", false),
-            entry("a/other.txt", false),
-            entry("loose.txt", false),
-            entry("empty/", true),
+            entry("a/b/c.txt", false, 0),
+            entry("a/other.txt", false, 0),
+            entry("loose.txt", false, 0),
+            entry("empty/", true, 0),
         ];
         let root = folders_of(&entries);
         let names: Vec<&String> = root.kids.keys().collect();

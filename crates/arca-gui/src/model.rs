@@ -53,11 +53,11 @@ pub(crate) fn read_only_suffix(format: Option<Format>) -> String {
 pub(crate) fn whole_stream(format: Format) -> bool {
     matches!(
         format.container(),
-        arca_core::Container::Tar
-            | arca_core::Container::TarGz
-            | arca_core::Container::TarXz
-            | arca_core::Container::TarBz2
-            | arca_core::Container::TarZst
+        Container::Tar
+            | Container::TarGz
+            | Container::TarXz
+            | Container::TarBz2
+            | Container::TarZst
     ) || matches!(format, Format::Deb | Format::Rpm | Format::Cab)
 }
 
@@ -116,12 +116,15 @@ pub(crate) fn human(n: u64) -> String {
     }
 }
 
+pub(crate) fn name_of(p: &Path) -> String {
+    p.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
 pub(crate) fn archive_stem(p: &Path) -> String {
     let p = arca_core::volumes::whole_name(p);
-    let name = p
-        .file_name()
-        .map(|s| s.to_string_lossy().to_string())
-        .unwrap_or_default();
+    let name = name_of(&p);
     if let Some(stem) = arca_rar::set_stem(&name) {
         return stem.to_string();
     }

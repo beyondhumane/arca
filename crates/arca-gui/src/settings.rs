@@ -79,15 +79,6 @@ pub(crate) enum Density {
     Airy,
 }
 
-impl Settings {
-    pub(crate) fn row_height(&self) -> f32 {
-        match self.density {
-            Density::Compact => 24.0,
-            Density::Airy => 30.0,
-        }
-    }
-}
-
 pub(crate) const TEXT_LEAST: f32 = 10.0;
 pub(crate) const TEXT_MOST: f32 = 20.0;
 pub(crate) const TEXT_DEFAULT: f32 = 13.0;
@@ -102,6 +93,13 @@ fn flag(value: &str) -> Option<bool> {
 
 fn bounded_width(width: f32, least: f32, most: f32) -> Option<f32> {
     width.is_finite().then(|| width.clamp(least, most))
+}
+
+fn parsed_width(value: &str, least: f32, most: f32) -> Option<f32> {
+    value
+        .parse::<f32>()
+        .ok()
+        .and_then(|w| bounded_width(w, least, most))
 }
 
 pub(crate) fn config_file() -> Option<PathBuf> {
@@ -180,6 +178,13 @@ pub(crate) struct Settings {
 }
 
 impl Settings {
+    pub(crate) fn row_height(&self) -> f32 {
+        match self.density {
+            Density::Compact => 24.0,
+            Density::Airy => 30.0,
+        }
+    }
+
     // What a column starts out at, before anybody has pulled on it.
     pub(crate) fn default_widths() -> Vec<f32> {
         std::iter::once(NAME_WIDE)
@@ -303,22 +308,12 @@ impl Settings {
                 ("sidebar_collapsed", _) => {}
                 ("preview_visible", v) => s.preview_visible = flag(v).unwrap_or(s.preview_visible),
                 ("preview_width", v) => {
-                    if let Some(width) = v
-                        .parse::<f32>()
-                        .ok()
-                        .and_then(|w| bounded_width(w, PREVIEW_LEAST, PREVIEW_MOST))
-                    {
-                        s.preview_width = width;
-                    }
+                    s.preview_width =
+                        parsed_width(v, PREVIEW_LEAST, PREVIEW_MOST).unwrap_or(s.preview_width)
                 }
                 ("directory_width", v) => {
-                    if let Some(width) = v
-                        .parse::<f32>()
-                        .ok()
-                        .and_then(|w| bounded_width(w, DIRECTORY_LEAST, DIRECTORY_MOST))
-                    {
-                        s.directory_width = width;
-                    }
+                    s.directory_width = parsed_width(v, DIRECTORY_LEAST, DIRECTORY_MOST)
+                        .unwrap_or(s.directory_width)
                 }
                 ("flat", v) => s.flat = flag(v).unwrap_or(s.flat),
                 ("folders", v) => s.folders = flag(v).unwrap_or(s.folders),
@@ -409,13 +404,7 @@ impl Settings {
                     }
                 }
                 ("sidebar", v) => {
-                    if let Some(width) = v
-                        .parse::<f32>()
-                        .ok()
-                        .and_then(|w| bounded_width(w, SIDEBAR_LEAST, SIDEBAR_MOST))
-                    {
-                        s.sidebar = width;
-                    }
+                    s.sidebar = parsed_width(v, SIDEBAR_LEAST, SIDEBAR_MOST).unwrap_or(s.sidebar)
                 }
                 (k, v) if k.starts_with("key.") && !v.is_empty() => {
                     s.keys.insert(k["key.".len()..].to_string(), v.to_string());
@@ -443,11 +432,7 @@ impl Settings {
     /// The settings file as text.
     ///
     /// Apart from `save` so that what is written can be read back and compared
-    /// without going near a disk. That is not tidiness: six settings were being
-    /// read at startup and never written, because the line that builds this had
-    /// quietly stopped mentioning them -- `flat`, `tree`, `page`, `window` and
-    /// `recent` were all built into a string that was then thrown away. A round
-    /// trip that never touches a file is the only way that stays fixed.
+    /// without going near a disk.
     pub(crate) fn text(&self) -> String {
         let lang = self.lang.map(|l| l.code()).unwrap_or("system");
         let theme = match self.theme {
@@ -635,19 +620,10 @@ mod tests {
     #[test]
     fn extracting_into_a_subfolder_is_kept_and_defaults_to_off() {
         assert!(!Settings::parse("").into_subfolder);
-        let on = Settings::parse(
-            "into_subfolder = yes
-",
-        );
+        let on = Settings::parse("into_subfolder = yes\n");
         assert!(on.into_subfolder);
         assert!(Settings::parse(&on.text()).into_subfolder);
-        assert!(
-            !Settings::parse(
-                "into_subfolder = no
-"
-            )
-            .into_subfolder
-        );
+        assert!(!Settings::parse("into_subfolder = no\n").into_subfolder);
     }
 
     #[test]
@@ -715,36 +691,34 @@ mod tests {
         for browser_view in [BrowserView::Panes, BrowserView::Details] {
             for flat in [false, true] {
                 for folders in [false, true] {
-                    {
-                        for preview_visible in [false, true] {
-                            let s = Settings {
-                                browser_view,
-                                flat,
-                                folders,
-                                preview_visible,
-                                sidebar: 257.5,
-                                preview_width: 512.5,
-                                directory_width: 297.5,
-                                ..Settings::default()
-                            };
-                            let text = s.text();
-                            let after = Settings::parse(&text);
-                            assert_eq!(
-                                after.browser_view,
-                                if flat {
-                                    BrowserView::Details
-                                } else {
-                                    browser_view
-                                }
-                            );
-                            assert_eq!(after.flat, flat);
-                            assert_eq!(after.folders, folders);
-                            assert_eq!(after.preview_visible, preview_visible);
-                            assert_eq!(after.sidebar, 257.5);
-                            assert_eq!(after.preview_width, 512.5);
-                            assert_eq!(after.directory_width, 297.5);
-                            assert_eq!(after.text(), text);
-                        }
+                    for preview_visible in [false, true] {
+                        let s = Settings {
+                            browser_view,
+                            flat,
+                            folders,
+                            preview_visible,
+                            sidebar: 257.5,
+                            preview_width: 512.5,
+                            directory_width: 297.5,
+                            ..Settings::default()
+                        };
+                        let text = s.text();
+                        let after = Settings::parse(&text);
+                        assert_eq!(
+                            after.browser_view,
+                            if flat {
+                                BrowserView::Details
+                            } else {
+                                browser_view
+                            }
+                        );
+                        assert_eq!(after.flat, flat);
+                        assert_eq!(after.folders, folders);
+                        assert_eq!(after.preview_visible, preview_visible);
+                        assert_eq!(after.sidebar, 257.5);
+                        assert_eq!(after.preview_width, 512.5);
+                        assert_eq!(after.directory_width, 297.5);
+                        assert_eq!(after.text(), text);
                     }
                 }
             }
