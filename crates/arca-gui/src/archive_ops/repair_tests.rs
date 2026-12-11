@@ -1,26 +1,8 @@
 use super::*;
 use crate::i18n::{strings, Lang};
-use crate::test_support::Room;
+use crate::test_support::{commented_zip, run, Room};
 use arca_tar::TarWriter;
 use arca_zip::ZipArchive;
-
-const GO: &(dyn Fn(usize, usize, &str) -> bool + Sync) = &|_, _, _| true;
-
-fn run(job: Job) -> std::result::Result<String, String> {
-    run_job_blocking(job, strings(Lang::En), GO, &|_| Answer::Cancel)
-}
-
-fn zip(room: &Room, name: &str) -> PathBuf {
-    let path = room.path(name);
-    let mut w = arca_zip::ZipWriter::new(fs::File::create(&path).unwrap());
-    for (entry, data) in [("a.txt", &b"first file"[..]), ("dir/b.txt", b"second file")] {
-        w.add(entry, data, Codec::Deflate, Level::NORMAL, None)
-            .unwrap();
-    }
-    w.set_comment("antes".as_bytes()).unwrap();
-    w.finish().unwrap();
-    path
-}
 
 #[test]
 fn the_repaired_copy_is_named_after_the_archive_and_never_takes_a_name() {
@@ -51,7 +33,7 @@ fn repair_job(archive: &Path, out: &Path) -> Job {
 #[test]
 fn a_zip_without_its_directory_is_repaired_into_a_new_file() {
     let room = Room::new();
-    let good = fs::read(zip(&room, "good.zip")).unwrap();
+    let good = fs::read(commented_zip(&room, "good.zip")).unwrap();
     let cd = good
         .windows(4)
         .position(|w| w == [0x50, 0x4b, 0x01, 0x02])

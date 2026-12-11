@@ -2342,16 +2342,19 @@ pub fn strings(l: Lang) -> &'static Strings {
 
 #[cfg(test)]
 mod tests {
-    /// Each field of a table as written, with the placeholders its text holds.
-    fn placeholders(table: &str) -> std::collections::BTreeMap<String, Vec<String>> {
-        let source = include_str!("i18n.rs");
-        let block = source
-            .split(&format!("const {table}: Strings = Strings {{"))
+    /// The table `name` as written in this file.
+    fn table(name: &str) -> &'static str {
+        include_str!("i18n.rs")
+            .split(&format!("const {name}: Strings = Strings {{"))
             .nth(1)
             .and_then(|rest| rest.split("\n};").next())
-            .unwrap();
+            .unwrap()
+    }
+
+    /// Each field of a table as written, with the placeholders its text holds.
+    fn placeholders(table: &str) -> std::collections::BTreeMap<String, Vec<String>> {
         let mut out = std::collections::BTreeMap::new();
-        for line in block.lines() {
+        for line in table.lines() {
             let Some((field, text)) = line.trim().split_once(": ") else {
                 continue;
             };
@@ -2372,17 +2375,17 @@ mod tests {
     // instead of the number, and nothing else would notice.
     #[test]
     fn every_translation_keeps_the_placeholders_of_the_english() {
-        let english = placeholders("EN");
+        let english = placeholders(table("EN"));
         assert!(english.len() > 400, "{}", english.len());
-        for table in ["ES", "UK"] {
-            let translated = placeholders(table);
+        for name in ["ES", "UK"] {
+            let translated = placeholders(table(name));
             assert_eq!(
                 english.keys().collect::<Vec<_>>(),
                 translated.keys().collect::<Vec<_>>(),
-                "{table}"
+                "{name}"
             );
             for (field, names) in &english {
-                assert_eq!(&translated[field], names, "{table}.{field}");
+                assert_eq!(&translated[field], names, "{name}.{field}");
             }
         }
     }
@@ -2391,15 +2394,9 @@ mod tests {
     // are missing accents, which no type or test of behaviour would notice.
     #[test]
     fn the_spanish_strings_keep_their_accents() {
-        let source = include_str!("i18n.rs");
-        let table = source
-            .split("const ES: Strings = Strings {")
-            .nth(1)
-            .and_then(|rest| rest.split("\n};").next())
-            .unwrap();
         let mut text = String::new();
         let mut inside = false;
-        for c in table.chars() {
+        for c in table("ES").chars() {
             match c {
                 '{' => inside = true,
                 '}' => inside = false,

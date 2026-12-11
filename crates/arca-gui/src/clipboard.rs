@@ -30,6 +30,12 @@ pub const AVAILABLE: bool = cfg!(any(windows, target_os = "linux"));
 /// where nobody can be told to move them there is no cut to offer.
 pub const CUTS: bool = cfg!(windows);
 
+// DROPEFFECT_COPY and DROPEFFECT_MOVE, out of the shell's own header.
+#[cfg(windows)]
+const COPY: u32 = 1;
+#[cfg(windows)]
+const MOVE: u32 = 2;
+
 /// A path the way the shell reads one. `fs::canonicalize` hands back paths
 /// with the `\\?\` prefix on Windows, and the Explorer takes a CF_HDROP made of
 /// those as a list with nothing in it: Ctrl+V does nothing at all.
@@ -49,10 +55,6 @@ pub(crate) fn shell_path(path: PathBuf) -> PathBuf {
 #[cfg(windows)]
 pub fn set_files(paths: &[PathBuf], cut: bool) -> Result<(), String> {
     use clipboard_win::{formats, raw, Clipboard, Setter};
-
-    // DROPEFFECT_COPY and DROPEFFECT_MOVE, out of the shell's own header.
-    const COPY: u32 = 1;
-    const MOVE: u32 = 2;
 
     let list: Vec<String> = paths
         .iter()
@@ -92,7 +94,6 @@ pub fn files() -> Vec<PathBuf> {
 pub fn taken() -> (Vec<PathBuf>, bool) {
     use clipboard_win::{formats, raw, Clipboard, Getter};
 
-    const MOVE: u32 = 2;
     let Ok(_clip) = Clipboard::new_attempts(10) else {
         return (Vec::new(), false);
     };
