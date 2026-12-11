@@ -34,12 +34,13 @@ Hacer clic derecho en un archivo comprimido abre la ventana de Arca con una barr
 
 ## Instalador
 
-El instalador se genera con Inno Setup desde `windows/arca.iss`. Descarga `arca-setup-<version>-x86_64.exe` desde la [última versión](https://github.com/beyondhumane/arca/releases/latest), o lee [windows/README.md](https://github.com/beyondhumane/arca/tree/main/windows) para compilarlo tú mismo.
+El instalador es el propio de Arca, `arca-setup`, y lo genera `windows/build-setup.ps1`. Actualiza en su sitio una instalación hecha con el instalador anterior de Inno Setup. Descarga `arca-setup-<version>-x86_64.exe` desde la [última versión](https://github.com/beyondhumane/arca/releases/latest), o lee [windows/README.md](https://github.com/beyondhumane/arca/tree/main/windows) para compilarlo tú mismo.
 
 ### Asociaciones de archivos
 
 Con la opción de asociaciones activada, el instalador añade Arca a **Abrir con**
-y a **Configuración > Aplicaciones predeterminadas** para estas extensiones:
+y a **Configuración > Aplicaciones predeterminadas** para las extensiones
+marcadas en **Elegir formatos**. Salvo que las cambies, van todas estas:
 
 | Extensiones | Formatos |
 | --- | --- |
@@ -49,24 +50,27 @@ y a **Configuración > Aplicaciones predeterminadas** para estas extensiones:
 | `.bz2`, `.tbz2`, `.tbz` | BZ2 y TAR.BZ2 |
 | `.zst`, `.tzst` | ZST y TAR.ZST |
 | `.cpio`, `.cab`, `.lzh`, `.lha` | CPIO, CAB y LZH, de solo lectura |
-| `.iso` | Imágenes de disco ISO, solo si se piden |
+| `.iso` | Imágenes de disco ISO |
 
 Windows se fija solo en la última extensión, así que para él `copia.tar.xz` es
 un fichero `.xz`; Arca lee el nombre completo y lo abre como TAR.XZ.
 
 Arca nunca se hace predeterminada por su cuenta: se registra junto a lo que ya
 abre esos ficheros, y eres tú quien la elige en **Abrir con** o en
-Configuración. El instalador nuevo, `arca-setup`, hace una excepción: toma
+Configuración. El instalador hace una excepción: mientras `.zip` esté marcado, toma
 `.zip` para tu cuenta de usuario, para que aparezca **Nuevo > Archivo ZIP de
 Arca** en el Explorador, y se lo devuelve a quien lo tuviera antes al
 desinstalar Arca.
 
-Las imágenes de disco vienen desactivadas, porque el Explorador ya las monta.
-Marca la casilla de las imágenes de disco (.iso) en el instalador de Inno Setup,
-abre con `--iso` el instalador nuevo que genera `windows/build-setup.ps1` o,
-en la instalación de desarrollo, ejecuta `windows\install.ps1 -Iso`. Si vuelves
-a instalar sin ellas, se retira el registro de las imágenes de disco que hizo
-una instalación anterior.
+Las imágenes de disco también vienen marcadas. Arca solo se añade a **Abrir
+con**, así que un doble clic en una `.iso` la sigue montando el Explorador. La
+instalación de desarrollo, `windows\install.ps1`, las deja fuera salvo que
+pases `-Iso`.
+
+Al desmarcar una extensión, se retira la que registró una instalación anterior.
+Las actualizaciones recuerdan lo que dejaste fuera: el instalador guarda esa
+lista en su entrada de desinstalación, así que una actualización silenciosa
+vuelve a registrar los mismos formatos.
 
 Los paquetes y documentos basados en ZIP (`.jar`, `.apk`, `.epub`, `.cbz` y el
 resto de [contenedores ZIP](zip-containers.md)) y los cómics `.cbr` nunca se

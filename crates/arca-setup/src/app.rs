@@ -37,6 +37,7 @@ const LOG_NAME: &str = "arca-setup.log";
 pub enum Screen {
     Welcome,
     Options,
+    Formats,
     Installing,
     Done,
     Failed,
@@ -47,6 +48,7 @@ impl Screen {
         match name {
             "welcome" => Some(Screen::Welcome),
             "options" => Some(Screen::Options),
+            "formats" => Some(Screen::Formats),
             "installing" => Some(Screen::Installing),
             "done" => Some(Screen::Done),
             "failed" => Some(Screen::Failed),
@@ -66,7 +68,9 @@ enum KeyAction {
 fn key_action(screen: Screen, key: &str) -> KeyAction {
     match (screen, key) {
         (Screen::Welcome | Screen::Options | Screen::Failed, "enter") => KeyAction::Begin,
-        (Screen::Options, "escape") => KeyAction::Back,
+        (Screen::Options | Screen::Formats, "escape") | (Screen::Formats, "enter") => {
+            KeyAction::Back
+        }
         (Screen::Welcome | Screen::Done | Screen::Failed, "escape") => KeyAction::Close,
         (Screen::Done, "enter") => KeyAction::Close,
         _ => KeyAction::Ignore,
@@ -118,7 +122,9 @@ fn job_from(options: &Options) -> Job {
         Mode::Uninstall => engine::uninstall_location(),
     });
     let mut choices = engine::initial_choices(&dir);
-    choices.iso |= options.iso;
+    if options.iso {
+        choices.formats.insert(".iso".to_string());
+    }
     Job {
         mode: options.mode,
         choices,
@@ -215,7 +221,7 @@ impl Setup {
         Job {
             mode: self.mode,
             dir: self.dir.clone(),
-            choices: self.choices,
+            choices: self.choices.clone(),
             quiet_update: false,
             files_only: self.files_only,
         }
@@ -303,6 +309,33 @@ impl Setup {
     pub(crate) fn toggle(&mut self, which: fn(&mut Choices) -> &mut bool) {
         let value = which(&mut self.choices);
         *value = !*value;
+        if self.choices.assoc && self.choices.formats.is_empty() {
+            self.choices.formats = engine::associations::every();
+        }
+    }
+
+    pub(crate) fn pick(&mut self, extension: &str) {
+        let formats = &mut self.choices.formats;
+        if !formats.remove(extension) {
+            formats.insert(extension.to_string());
+        }
+        self.choices.assoc = !formats.is_empty();
+    }
+
+    fn pick_all(&mut self, on: bool) {
+        self.choices.formats = if on {
+            engine::associations::every()
+        } else {
+            Default::default()
+        };
+        self.choices.assoc = on;
+    }
+
+    fn back(&mut self) {
+        self.screen = match self.screen {
+            Screen::Formats => Screen::Options,
+            _ => Screen::Welcome,
+        };
     }
 
     fn finish(&mut self, ctx: &egui::Context) {
@@ -316,7 +349,14 @@ impl Setup {
         match action {
             Action::Begin => self.begin(),
             Action::Customize => self.screen = Screen::Options,
-            Action::Back => self.screen = Screen::Welcome,
+            Action::Back => self.back(),
+            Action::Formats => self.screen = Screen::Formats,
+            Action::Format(index) => {
+                if let Some(kind) = engine::associations::file_types().get(index) {
+                    self.pick(&kind.extension);
+                }
+            }
+            Action::AllFormats(on) => self.pick_all(on),
             // Closing halfway would leave a folder that is neither the old
             // version nor the new one, and registry entries pointing into it.
             Action::Close if self.screen == Screen::Installing => {}
@@ -339,7 +379,7 @@ impl Setup {
         });
         match key_action(self.screen, key) {
             KeyAction::Begin => self.begin(),
-            KeyAction::Back => self.screen = Screen::Welcome,
+            KeyAction::Back => self.back(),
             KeyAction::Close if self.screen == Screen::Done => self.finish(ctx),
             KeyAction::Close => ctx.send_viewport_cmd(ViewportCommand::Close),
             KeyAction::Ignore => {}
@@ -349,7 +389,9 @@ impl Setup {
     fn background(&self) -> &'static str {
         match self.screen {
             Screen::Welcome => BACKGROUNDS[0],
-            Screen::Options | Screen::Installing | Screen::Failed => BACKGROUNDS[1],
+            Screen::Options | Screen::Formats | Screen::Installing | Screen::Failed => {
+                BACKGROUNDS[1]
+            }
             Screen::Done => BACKGROUNDS[2],
         }
     }
@@ -399,6 +441,7 @@ impl eframe::App for Setup {
         let action = match self.screen {
             Screen::Welcome => self.welcome(ui, area),
             Screen::Options => self.options(ui, area),
+            Screen::Formats => self.formats(ui, area),
             Screen::Installing => {
                 self.installing(ui, area);
                 None
@@ -497,6 +540,27 @@ mod tests {
     }
 
     #[test]
+    fn leaving_out_every_format_turns_associations_off_and_back_on_brings_them() {
+        let mut setup = setup(&["--screen=formats"]);
+        assert_eq!(setup.screen, Screen::Formats);
+        setup.pick(".rar");
+        assert!(!setup.choices.formats.contains(".rar"));
+        assert!(setup.choices.assoc);
+        setup.pick(".rar");
+        assert!(setup.choices.formats.contains(".rar"));
+
+        setup.pick_all(false);
+        assert!(!setup.choices.assoc);
+        setup.toggle(|choices| &mut choices.assoc);
+        assert_eq!(setup.choices.formats, engine::associations::every());
+
+        setup.back();
+        assert_eq!(setup.screen, Screen::Options);
+        setup.back();
+        assert_eq!(setup.screen, Screen::Welcome);
+    }
+
+    #[test]
     fn the_failure_preview_carries_a_message() {
         let setup = setup(&["--screen=failed"]);
         assert_eq!(setup.screen, Screen::Failed);
@@ -509,6 +573,8 @@ mod tests {
         assert_eq!(key_action(Screen::Options, "enter"), KeyAction::Begin);
         assert_eq!(key_action(Screen::Failed, "enter"), KeyAction::Begin);
         assert_eq!(key_action(Screen::Options, "escape"), KeyAction::Back);
+        assert_eq!(key_action(Screen::Formats, "escape"), KeyAction::Back);
+        assert_eq!(key_action(Screen::Formats, "enter"), KeyAction::Back);
         assert_eq!(key_action(Screen::Done, "enter"), KeyAction::Close);
         assert_eq!(key_action(Screen::Welcome, "escape"), KeyAction::Close);
         assert_eq!(key_action(Screen::Failed, "escape"), KeyAction::Close);

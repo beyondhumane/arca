@@ -33,12 +33,13 @@ Right-clicking an archive opens the Arca window with a progress bar rather than 
 
 ## Installer
 
-The installer is produced with Inno Setup from `windows/arca.iss`. Download `arca-setup-<version>-x86_64.exe` from the [latest release](https://github.com/beyondhumane/arca/releases/latest), or read [windows/README.md](https://github.com/beyondhumane/arca/tree/main/windows) for building it yourself.
+The installer is Arca’s own, `arca-setup`, built by `windows/build-setup.ps1`. It updates an installation made by the earlier Inno Setup installer in place. Download `arca-setup-<version>-x86_64.exe` from the [latest release](https://github.com/beyondhumane/arca/releases/latest), or read [windows/README.md](https://github.com/beyondhumane/arca/tree/main/windows) for building it yourself.
 
 ### File associations
 
 With the associations option on, the installer adds Arca to **Open with** and
-to **Settings > Default apps** for these extensions:
+to **Settings > Default apps** for the extensions ticked under **Choose formats**.
+All of these are ticked unless you change them:
 
 | Extensions | Formats |
 | --- | --- |
@@ -48,22 +49,24 @@ to **Settings > Default apps** for these extensions:
 | `.bz2`, `.tbz2`, `.tbz` | BZ2 and TAR.BZ2 |
 | `.zst`, `.tzst` | ZST and TAR.ZST |
 | `.cpio`, `.cab`, `.lzh`, `.lha` | CPIO, CAB and LZH, read-only |
-| `.iso` | ISO disc images, only on request |
+| `.iso` | ISO disc images |
 
 Windows matches on the last extension, so `backup.tar.xz` is an `.xz` file to
 it; Arca still reads the whole name and opens it as TAR.XZ.
 
 Arca never makes itself the default: it registers next to whatever already
-opens those files, and you choose it in **Open with** or in Settings. The new
-installer, `arca-setup`, makes one exception: it takes `.zip` for your user
+opens those files, and you choose it in **Open with** or in Settings. The installer
+makes one exception: while `.zip` is ticked it takes `.zip` for your user
 account so that **New > Arca ZIP archive** appears in Explorer, and hands it
 back to whatever had it before when Arca is uninstalled.
 
-Disc images are off by default, because Explorer mounts them itself. Tick
-**Disc images (.iso) too** in the Inno Setup installer, start the new
-installer built by `windows/build-setup.ps1` with `--iso`, or run
-`windows\install.ps1 -Iso` for the development install. Installing again
-without them takes back the disc images an earlier install registered.
+Disc images are ticked too. Arca only joins **Open with**, so double-clicking
+an `.iso` still mounts it in Explorer. The development install,
+`windows\install.ps1`, leaves them out unless you pass `-Iso`.
+
+Unticking an extension takes it back from an earlier install. Updates
+remember what you left out: the installer keeps that list in its uninstall
+entry, so a silent update registers the same formats again.
 
 ZIP-based packages and documents (`.jar`, `.apk`, `.epub`, `.cbz` and the rest
 of [ZIP containers](zip-containers.md)) and `.cbr` comics are never

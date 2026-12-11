@@ -20,7 +20,7 @@ Arca is a cross-platform archiver written in Rust. The workspace crates live und
 - `arca-bench`: codec benchmarks on data generated in memory.
 - `arca-cli`: the `arca` command-line binary.
 - `arca-gui`: the desktop window.
-- `arca-setup`: the installer window and engine; releases still ship the Inno Setup one.
+- `arca-setup`: the installer window and engine that releases ship; `windows/arca.iss` (Inno Setup) remains until it is retired.
 - `arca-sfx`: the self-extracting stub that `arca create --sfx` prepends to a ZIP.
 - `arca-notify`: broadcasts environment and file-association changes to Windows.
 - `arca-brand`: brand colours, typefaces and colour helpers shared by `arca-gui` and `arca-setup`.
