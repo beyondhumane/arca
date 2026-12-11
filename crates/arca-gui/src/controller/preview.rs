@@ -538,6 +538,7 @@ fn read_listed(request: &PreviewRequest, out: &mut BoundedBytes<'_>) -> arca_cor
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::GO;
     use std::io::Cursor;
     use std::time::{Duration, Instant};
 
@@ -583,7 +584,7 @@ mod tests {
         fn controller(&self) -> AppController {
             let mut c = AppController::new(Settings::default());
             c.state.archive = Some(self.0.clone());
-            c.state.entries = list_entries(&self.0, None, &|_, _, _| true).unwrap().0;
+            c.state.entries = list_entries(&self.0, None, GO).unwrap().0;
             c.state.active_pane_mut().checked = vec![false; c.state.entries.len()];
             c
         }
@@ -1019,7 +1020,7 @@ mod tests {
     fn a_cabinet_entry_previews_through_the_bounded_reader() {
         let archive =
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../arca-extra/tests/fixtures/lzx.cab");
-        let entries = crate::archive_ops::list_entries(&archive, None, &|_, _, _| true)
+        let entries = crate::archive_ops::list_entries(&archive, None, GO)
             .unwrap()
             .0;
         let mut request = PreviewRequest {

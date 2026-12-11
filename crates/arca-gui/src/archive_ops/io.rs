@@ -1695,6 +1695,7 @@ pub(crate) enum Destination {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::GO;
 
     fn room(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("arca-io-{tag}-{}", std::process::id()));
@@ -1780,15 +1781,7 @@ mod tests {
         let dir = room("whole");
         let archive = one_big_zip(&dir);
         let dest = dir.join("out");
-        let written = extract(
-            &archive,
-            &dest,
-            &[],
-            &|_, _, _| true,
-            &|_| Answer::Replace,
-            None,
-        )
-        .unwrap();
+        let written = extract(&archive, &dest, &[], GO, &|_| Answer::Replace, None).unwrap();
         assert_eq!(written, 3 * STEP);
         assert_eq!(fs::metadata(dest.join("big.bin")).unwrap().len(), 3 * STEP);
         fs::remove_dir_all(&dir).unwrap();
@@ -1833,15 +1826,7 @@ mod tests {
         .unwrap();
         zip.finish().unwrap();
         let dest = dir.join("out");
-        extract(
-            &archive,
-            &dest,
-            &[],
-            &|_, _, _| true,
-            &|_| Answer::Cancel,
-            None,
-        )
-        .unwrap();
+        extract(&archive, &dest, &[], GO, &|_| Answer::Cancel, None).unwrap();
         let modified = fs::metadata(dest.join("dated.txt"))
             .unwrap()
             .modified()
@@ -1860,14 +1845,7 @@ mod tests {
         let dest = dir.join("out");
         fs::create_dir_all(&dest).unwrap();
         fs::write(dest.join("big.bin"), b"keep").unwrap();
-        let result = extract(
-            &archive,
-            &dest,
-            &[],
-            &|_, _, _| true,
-            &|_| Answer::Cancel,
-            None,
-        );
+        let result = extract(&archive, &dest, &[], GO, &|_| Answer::Cancel, None);
         assert!(
             matches!(result, Err(arca_core::Error::Cancelled)),
             "{result:?}"
@@ -1913,7 +1891,7 @@ mod tests {
             &archive,
             &dest,
             &[],
-            &|_, _, _| true,
+            GO,
             &|_| Answer::Replace,
             None,
             &mut left_out,

@@ -1,6 +1,6 @@
 use super::jobs_tests::settle;
 use super::*;
-use crate::test_support::Room;
+use crate::test_support::{Room, GO};
 
 fn shown(controller: &AppController) -> Vec<String> {
     controller
@@ -24,7 +24,7 @@ fn zip(room: &Room, name: &str, files: &[&str]) -> PathBuf {
         Format::Zip,
         Codec::Deflate,
         Level::FAST,
-        &|_, _, _| true,
+        GO,
         (None, false),
     )
     .unwrap();

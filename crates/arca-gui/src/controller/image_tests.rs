@@ -1,5 +1,6 @@
 use super::jobs_tests::{refuses_every_edit, settle};
 use super::*;
+use crate::test_support::GO;
 
 // The NTFS image arca-disk tests with, unpacked next to the test.
 fn ntfs(dir: &Path) -> PathBuf {
@@ -36,15 +37,15 @@ fn a_disk_image_opens_read_only() {
 fn disk_image_entries_read_extract_and_test() {
     let dir = tempfile::tempdir().unwrap();
     let archive = ntfs(dir.path());
-    let entries = list_entries(&archive, None, &|_, _, _| true).unwrap().0;
+    let entries = list_entries(&archive, None, GO).unwrap().0;
     let index = entries
         .iter()
         .position(|e| e.name == "file-with-12345")
         .unwrap();
     let mut out = Vec::new();
-    read_entry(&archive, index, &mut out, None, &|_, _, _| true).unwrap();
+    read_entry(&archive, index, &mut out, None, GO).unwrap();
     assert_eq!(out, b"12345");
-    let path = extract_one(&archive, &entries[index], None, &|_, _, _| true).unwrap();
+    let path = extract_one(&archive, &entries[index], None, GO).unwrap();
     assert_eq!(fs::read(path).unwrap(), b"12345");
     let dest = tempfile::tempdir().unwrap();
     let mut left_out = 0;
@@ -52,7 +53,7 @@ fn disk_image_entries_read_extract_and_test() {
         &archive,
         dest.path(),
         &[],
-        &|_, _, _| true,
+        GO,
         &|_| Answer::Replace,
         None,
         &mut left_out,
@@ -60,7 +61,7 @@ fn disk_image_entries_read_extract_and_test() {
     .unwrap();
     assert_eq!(bytes, 5 + 1000 + 500_005);
     assert!(dest.path().join("many_subdirs/512").is_dir());
-    let (good, bad) = test_archive(&archive, None, None, &|_, _, _| true).unwrap();
+    let (good, bad) = test_archive(&archive, None, None, GO).unwrap();
     assert_eq!((good, bad.len()), (4, 0));
 }
 

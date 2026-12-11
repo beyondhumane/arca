@@ -1,6 +1,6 @@
 use super::jobs_tests::settle;
 use super::*;
-use crate::test_support::Room;
+use crate::test_support::{Room, GO};
 
 fn names(app: &AppController) -> Vec<String> {
     let mut names: Vec<String> = app.state.entries.iter().map(|e| e.name.clone()).collect();
@@ -20,7 +20,7 @@ fn tar_gz(room: &Room) -> PathBuf {
         Format::TarGz,
         Codec::Deflate,
         Level::FAST,
-        &|_, _, _| true,
+        GO,
         (None, false),
     )
     .unwrap();

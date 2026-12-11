@@ -2,22 +2,10 @@ use super::disk::{
     ancestors_of, copy_tree, could_not, desktop_app, drag_paths, duplicate_target, home_dir,
     reaches, split_exec, transfer_trees,
 };
+use super::jobs_tests::settle;
 use super::*;
 use crate::archive_ops::Answer;
-use crate::test_support::Room;
-
-fn settle(controller: &mut AppController) {
-    let end = Instant::now() + std::time::Duration::from_secs(30);
-    while controller.state.busy
-        || controller.working()
-        || controller.state.preview.status == PreviewStatus::Loading
-    {
-        assert!(!controller.receive());
-        controller.poll_preview();
-        assert!(Instant::now() < end, "worker did not complete");
-        std::thread::sleep(std::time::Duration::from_millis(2));
-    }
-}
+use crate::test_support::{Room, GO};
 
 fn names(controller: &AppController) -> Vec<String> {
     controller
@@ -474,7 +462,7 @@ fn an_archive_dropped_back_on_its_own_folder_opens() {
         crate::Format::Zip,
         Codec::Deflate,
         Level::NORMAL,
-        &|_, _, _| true,
+        GO,
         (None, false),
     )
     .unwrap();
@@ -559,14 +547,7 @@ fn carry_with(
     answer: Answer,
 ) -> Result<usize, String> {
     let s = crate::i18n::strings(crate::i18n::Lang::En);
-    transfer_trees(
-        picked,
-        dest,
-        copy,
-        &|_, _, _| true,
-        &|_, _| (answer, None),
-        s,
-    )
+    transfer_trees(picked, dest, copy, GO, &|_, _| (answer, None), s)
 }
 
 #[test]

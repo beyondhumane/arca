@@ -3002,30 +3002,9 @@ fn nearest_existing_dir(entries: &[arca_core::Entry], desired: &str) -> String {
 }
 
 #[cfg(test)]
-fn test_entry(name: &str) -> arca_core::Entry {
-    arca_core::Entry {
-        raw_name: name.as_bytes().to_vec(),
-        utf8: true,
-        name: name.to_string(),
-        size: 1,
-        compressed_size: 1,
-        method: arca_core::Method::Store,
-        crc32: None,
-        is_dir: false,
-        mtime: None,
-        created: None,
-        accessed: None,
-        attributes: 0,
-        offset: 0,
-        encrypted: false,
-        zipcrypto: false,
-        aes_strength: None,
-    }
-}
-
-#[cfg(test)]
 mod reread_tests {
     use super::*;
+    use crate::test_support::entry;
 
     fn archive() -> PathBuf {
         PathBuf::from("a.zip")
@@ -3136,7 +3115,7 @@ mod reread_tests {
 
     #[test]
     fn deleted_folder_restores_the_nearest_existing_parent() {
-        let entries = vec![test_entry("kept/file.txt")];
+        let entries = vec![entry("kept/file.txt", false, 1)];
         assert_eq!(nearest_existing_dir(&entries, "gone/child/"), "");
         assert_eq!(nearest_existing_dir(&entries, "kept/"), "kept/");
     }
@@ -3322,13 +3301,14 @@ mod compress_tests {
 #[cfg(test)]
 mod password_tests {
     use super::*;
+    use crate::test_support::entry;
 
     fn controller(encrypted: bool) -> AppController {
         let mut controller = AppController::new(Settings::default());
         controller.state.archive = Some(std::env::temp_dir().join("arca-password-test.zip"));
         controller.state.entries = vec![arca_core::Entry {
             encrypted,
-            ..test_entry("a.txt")
+            ..entry("a.txt", false, 1)
         }];
         controller.state.active_pane_mut().checked = vec![false];
         controller
@@ -3410,15 +3390,16 @@ mod password_tests {
 #[cfg(test)]
 mod filter_tests {
     use super::*;
+    use crate::test_support::entry;
 
     fn searching(dir: &str, filter: &str) -> Vec<String> {
         let mut controller = AppController::new(Settings::default());
         controller.state.entries = vec![
-            test_entry("Game/_CommonRedist/oalinst.exe"),
-            test_entry("Game/_CommonRedist/dxwebsetup.exe"),
-            test_entry("Game/_CommonRedist/DirectX/redist.txt"),
-            test_entry("Game/Data/level.dat"),
-            test_entry("Other/redistributable.bin"),
+            entry("Game/_CommonRedist/oalinst.exe", false, 1),
+            entry("Game/_CommonRedist/dxwebsetup.exe", false, 1),
+            entry("Game/_CommonRedist/DirectX/redist.txt", false, 1),
+            entry("Game/Data/level.dat", false, 1),
+            entry("Other/redistributable.bin", false, 1),
         ];
         controller.state.active_pane_mut().directory = dir.to_string();
         controller.state.active_pane_mut().filter = filter.to_string();

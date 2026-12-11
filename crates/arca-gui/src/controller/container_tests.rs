@@ -1,5 +1,6 @@
 use super::jobs_tests::{refuses_every_edit, settle};
 use super::*;
+use crate::test_support::GO;
 
 fn container(dir: &Path, name: &str) -> PathBuf {
     fs::create_dir_all(dir).unwrap();
@@ -14,7 +15,7 @@ fn container(dir: &Path, name: &str) -> PathBuf {
         codec: Codec::Store,
         level: Level::STORE,
     }];
-    arca_zip::create_zip(&archive, &files, 1, None, &|_, _, _| true).unwrap();
+    arca_zip::create_zip(&archive, &files, 1, None, GO).unwrap();
     archive
 }
 

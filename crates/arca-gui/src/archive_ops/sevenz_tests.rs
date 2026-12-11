@@ -1,5 +1,5 @@
 use super::*;
-use crate::test_support::Room;
+use crate::test_support::{Room, GO};
 use arca_core::Error;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -14,7 +14,7 @@ fn sevenz_detection_and_stems_are_case_insensitive() {
 fn sevenz_open_rejects_entries_changed_since_listing_without_writing() {
     let room = Room::new();
     let archive = room.archive(None, false);
-    let entries = list_entries(&archive, None, &|_, _, _| true).unwrap().0;
+    let entries = list_entries(&archive, None, GO).unwrap().0;
     let mut entry = entries
         .iter()
         .find(|e| e.name == "source/a.txt")
@@ -26,7 +26,7 @@ fn sevenz_open_rejects_entries_changed_since_listing_without_writing() {
         .join(archive_stem(&archive));
     assert!(!temp.exists());
     entry.name = "stale.txt".into();
-    let result = extract_one(&archive, &entry, None, &|_, _, _| true);
+    let result = extract_one(&archive, &entry, None, GO);
     let untouched = !temp.exists();
     if !untouched {
         fs::remove_dir_all(&temp).unwrap();
@@ -35,7 +35,7 @@ fn sevenz_open_rejects_entries_changed_since_listing_without_writing() {
     assert!(untouched);
     entry.offset = u64::MAX;
     assert!(matches!(
-        extract_one(&archive, &entry, None, &|_, _, _| true),
+        extract_one(&archive, &entry, None, GO),
         Err(Error::Format(_))
     ));
     assert!(!temp.exists());
@@ -46,9 +46,7 @@ fn wrong_password_never_creates_or_truncates_destinations_or_open_file_output() 
     for hidden in [false, true] {
         let room = Room::new();
         let archive = room.archive(Some("secret"), hidden);
-        let entries = list_entries(&archive, Some("secret"), &|_, _, _| true)
-            .unwrap()
-            .0;
+        let entries = list_entries(&archive, Some("secret"), GO).unwrap().0;
         let index = entries
             .iter()
             .position(|e| e.name == "source/a.txt")
@@ -86,9 +84,7 @@ fn wrong_password_never_creates_or_truncates_destinations_or_open_file_output() 
 fn encrypted_selection_preview_testing_and_conflict_answers_work() {
     let room = Room::new();
     let archive = room.archive(Some("secret"), true);
-    let entries = list_entries(&archive, Some("secret"), &|_, _, _| true)
-        .unwrap()
-        .0;
+    let entries = list_entries(&archive, Some("secret"), GO).unwrap().0;
     let index = entries
         .iter()
         .position(|e| e.name == "source/b.txt")
@@ -192,7 +188,7 @@ fn sevenz_cancellation_does_not_prepare_output() {
 fn corrupt_unselected_encrypted_content_prevents_even_directory_creation() {
     let room = Room::new();
     let archive = room.archive(Some("secret"), false);
-    let entries = list_entries(&archive, None, &|_, _, _| true).unwrap().0;
+    let entries = list_entries(&archive, None, GO).unwrap().0;
     let wanted: Vec<_> = entries.iter().map(|e| e.is_dir).collect();
     let mut bytes = fs::read(&archive).unwrap();
     bytes[32] ^= 0x80;
@@ -203,7 +199,7 @@ fn corrupt_unselected_encrypted_content_prevents_even_directory_creation() {
             &archive,
             &dest,
             &wanted,
-            &|_, _, _| true,
+            GO,
             &|_| Answer::Replace,
             Some("secret")
         ),
@@ -223,7 +219,7 @@ fn sevenz_sink_errors_are_not_reported_as_password_failures() {
             &archive,
             &dest,
             &[],
-            &|_, _, _| true,
+            GO,
             &|_| Answer::Replace,
             Some("secret")
         ),
@@ -245,11 +241,11 @@ fn sevenz_creation_levels_and_options_are_forwarded_without_zip_codes() {
             Format::SevenZ,
             Codec::Zstd,
             level,
-            &|_, _, _| true,
+            GO,
             (None, false),
         )
         .unwrap();
-        let entries = list_entries(&out, None, &|_, _, _| true).unwrap().0;
+        let entries = list_entries(&out, None, GO).unwrap().0;
         assert_eq!(
             entries[0].method,
             if level == Level::STORE {
@@ -266,7 +262,7 @@ fn sevenz_creation_levels_and_options_are_forwarded_without_zip_codes() {
         Format::SevenZ,
         Codec::Deflate,
         Level::NORMAL,
-        &|_, _, _| true,
+        GO,
         (None, true)
     )
     .is_err());
@@ -284,13 +280,11 @@ fn sevenz_creation_from_current_directory_preserves_children_and_empty_directori
                 Format::SevenZ,
                 Codec::Store,
                 Level::STORE,
-                &|_, _, _| true,
+                GO,
                 (None, false),
             )
             .unwrap();
-            let entries = list_entries(Path::new(&out), None, &|_, _, _| true)
-                .unwrap()
-                .0;
+            let entries = list_entries(Path::new(&out), None, GO).unwrap().0;
             let names: Vec<_> = entries
                 .iter()
                 .map(|e| arca_core::safe_name(&e.name).unwrap())
@@ -298,7 +292,7 @@ fn sevenz_creation_from_current_directory_preserves_children_and_empty_directori
             assert_eq!(names, [PathBuf::from("empty"), PathBuf::from("file")]);
             assert!(entries[0].is_dir);
             let mut contents = Vec::new();
-            read_entry(Path::new(&out), 1, &mut contents, None, &|_, _, _| true).unwrap();
+            read_entry(Path::new(&out), 1, &mut contents, None, GO).unwrap();
             assert_eq!(contents, b"contents");
         }
         return;
@@ -330,15 +324,7 @@ fn sevenz_extraction_rejects_existing_destination_symlinks() {
     fs::create_dir(&dest).unwrap();
     fs::create_dir(&outside).unwrap();
     std::os::unix::fs::symlink(&outside, dest.join("source")).unwrap();
-    assert!(extract(
-        &archive,
-        &dest,
-        &[],
-        &|_, _, _| true,
-        &|_| Answer::Replace,
-        None
-    )
-    .is_err());
+    assert!(extract(&archive, &dest, &[], GO, &|_| Answer::Replace, None).is_err());
     assert_eq!(fs::read_dir(outside).unwrap().count(), 0);
 }
 
@@ -392,7 +378,7 @@ fn sevenz_destination_swap_in_conflict_dialog_cannot_redirect_writes() {
         &archive,
         &dest,
         &[],
-        &|_, _, _| true,
+        GO,
         &|_| {
             fs::rename(&dest, &moved).unwrap();
             std::os::unix::fs::symlink(&outside, &dest).unwrap();
@@ -426,7 +412,7 @@ fn sevenz_creation_rejects_symlinks_instead_of_silently_omitting_sources() {
         Format::SevenZ,
         Codec::Deflate,
         Level::NORMAL,
-        &|_, _, _| true,
+        GO,
         (None, false)
     )
     .is_err());
@@ -443,15 +429,7 @@ fn sevenz_replacement_does_not_truncate_existing_hardlinks() {
         fs::create_dir_all(dest.join("source")).unwrap();
         fs::write(&outside, b"preserve the other link").unwrap();
         fs::hard_link(&outside, dest.join("source/a.txt")).unwrap();
-        extract(
-            &archive,
-            &dest,
-            &[],
-            &|_, _, _| true,
-            &|_| Answer::Replace,
-            password,
-        )
-        .unwrap();
+        extract(&archive, &dest, &[], GO, &|_| Answer::Replace, password).unwrap();
         assert_eq!(fs::read(&outside).unwrap(), b"preserve the other link");
         assert_eq!(
             fs::read(dest.join("source/a.txt")).unwrap(),
@@ -473,7 +451,7 @@ fn sevenz_cancelled_file_preserves_target_and_removes_staging_file() {
         Format::SevenZ,
         Codec::Store,
         Level::STORE,
-        &|_, _, _| true,
+        GO,
         (None, false),
     )
     .unwrap();
@@ -610,7 +588,7 @@ fn external_encrypted_solid_selection_supports_both_header_modes() {
             &archive,
             &dest,
             &wanted,
-            &|_, _, _| true,
+            GO,
             &|_| Answer::Replace,
             Some("wrong")
         )
@@ -620,7 +598,7 @@ fn external_encrypted_solid_selection_supports_both_header_modes() {
             &archive,
             &dest,
             &wanted,
-            &|_, _, _| true,
+            GO,
             &|_| Answer::Replace,
             Some("secret"),
         )
@@ -650,11 +628,11 @@ fn the_picked_sevenz_method_reaches_the_archive() {
             Format::SevenZ,
             (Codec::Zstd, compression, Default::default()),
             Level::NORMAL,
-            &|_, _, _| true,
+            GO,
             (None, false),
         )
         .unwrap();
-        let entries = list_entries(&out, None, &|_, _, _| true).unwrap().0;
+        let entries = list_entries(&out, None, GO).unwrap().0;
         assert_eq!(entries[0].method, method);
     }
 }

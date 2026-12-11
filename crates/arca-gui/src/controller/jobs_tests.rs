@@ -1,6 +1,6 @@
 use super::jobs::Work;
 use super::*;
-use crate::test_support::Room;
+use crate::test_support::{Room, GO};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::Duration;
 
@@ -70,12 +70,7 @@ pub(super) fn every_edit(archive: &Path, name: &str) -> [Job; 6] {
 pub(super) fn refuses_every_edit(archive: &Path, name: &str, words: &[&str]) {
     let before = fs::read(archive).unwrap();
     for job in every_edit(archive, name) {
-        let result = run_job_blocking(
-            job,
-            strings(crate::i18n::Lang::En),
-            &|_, _, _| true,
-            &|_| Answer::Cancel,
-        );
+        let result = run_job_blocking(job, strings(crate::i18n::Lang::En), GO, &|_| Answer::Cancel);
         let error = result.unwrap_err();
         assert!(words.iter().all(|word| error.contains(word)), "{error}");
         assert_eq!(fs::read(archive).unwrap(), before);
@@ -196,7 +191,7 @@ fn dragging_out_of_an_archive_carries_the_dragged_rows_not_the_selection() {
         crate::Format::Zip,
         Codec::Deflate,
         Level::NORMAL,
-        &|_, _, _| true,
+        GO,
         (None, false),
     )
     .unwrap();
@@ -418,7 +413,7 @@ fn two_real_extractions_finish_with_their_own_results() {
         Format::Zip,
         Codec::Deflate,
         Level::NORMAL,
-        &|_, _, _| true,
+        GO,
         (None, false),
     )
     .unwrap();
@@ -656,12 +651,11 @@ fn a_tar_made_in_the_window_keeps_the_dates_of_its_files() {
             format,
             arca_core::Codec::Deflate,
             arca_core::Level::NORMAL,
-            &|_, _, _| true,
+            GO,
             (None, false),
         )
         .unwrap();
-        let (entries, _) =
-            crate::archive_ops::list_entries(&archive, None, &|_, _, _| true).unwrap();
+        let (entries, _) = crate::archive_ops::list_entries(&archive, None, GO).unwrap();
         let entry = entries.iter().find(|e| e.name.ends_with("a.txt")).unwrap();
         assert_eq!(entry.mtime, Some(1_600_000_000), "{format:?}");
     }
@@ -682,7 +676,7 @@ fn a_compressed_tar_says_how_much_its_file_saved() {
         Format::TarXz,
         arca_core::Codec::Deflate,
         arca_core::Level::NORMAL,
-        &|_, _, _| true,
+        GO,
         (None, false),
     )
     .unwrap();
@@ -794,7 +788,7 @@ fn an_edit_can_still_be_undone_after_the_archive_is_read_again() {
         crate::Format::Zip,
         Codec::Deflate,
         Level::NORMAL,
-        &|_, _, _| true,
+        GO,
         (None, false),
     )
     .unwrap();
@@ -835,7 +829,7 @@ fn edited_archive(room: &Room) -> (AppController, PathBuf) {
         crate::Format::Zip,
         Codec::Deflate,
         Level::NORMAL,
-        &|_, _, _| true,
+        GO,
         (None, false),
     )
     .unwrap();
@@ -921,7 +915,7 @@ fn an_edit_that_failed_offers_nothing_to_undo() {
         crate::Format::Zip,
         Codec::Deflate,
         Level::NORMAL,
-        &|_, _, _| true,
+        GO,
         (None, false),
     )
     .unwrap();
@@ -969,7 +963,7 @@ fn opening_an_archive_can_be_given_up_on() {
         crate::Format::Zip,
         Codec::Deflate,
         Level::NORMAL,
-        &|_, _, _| true,
+        GO,
         (None, false),
     )
     .unwrap();
@@ -1104,14 +1098,7 @@ fn a_cut_of_a_link_stays_a_copy_because_it_never_lands_as_a_file() {
         tick(&mut app, &[picked]);
         assert!(app.cut_lands_whole(&dir));
         let wanted = app.state.active_pane().checked.clone();
-        let _ = extract(
-            &archive,
-            &dir,
-            &wanted,
-            &|_, _, _| true,
-            &|_| Answer::Replace,
-            None,
-        );
+        let _ = extract(&archive, &dir, &wanted, GO, &|_| Answer::Replace, None);
         assert_eq!(
             super::landed_whole(&app.picked_files(&dir)),
             whole,
@@ -1135,7 +1122,7 @@ fn a_cut_only_takes_entries_out_when_the_paste_and_nothing_else_took_the_copies(
             crate::Format::Zip,
             Codec::Deflate,
             Level::NORMAL,
-            &|_, _, _| true,
+            GO,
             (None, false),
         )
         .unwrap();
@@ -1209,7 +1196,7 @@ fn a_cut_pasted_by_the_explorer_lands_whole_and_leaves_the_archive() {
         crate::Format::Zip,
         Codec::Deflate,
         Level::NORMAL,
-        &|_, _, _| true,
+        GO,
         (None, false),
     )
     .unwrap();

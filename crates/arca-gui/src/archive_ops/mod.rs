@@ -768,7 +768,7 @@ pub(crate) fn run_job_blocking(
 mod tests {
     use super::{rename_entry_name, run_job_blocking, Answer, Job};
     use crate::i18n::{strings, Lang};
-    use crate::test_support::Room;
+    use crate::test_support::{Room, GO};
     use std::fs;
 
     fn copy(room: &Room, carry_on: bool) -> (std::path::PathBuf, Result<String, String>) {
@@ -812,7 +812,7 @@ mod tests {
                 dest: dest.clone(),
             },
             strings(Lang::En),
-            &|_, _, _| true,
+            GO,
             &|_| Answer::Cancel,
         );
         assert!(result.is_ok(), "{result:?}");
@@ -890,7 +890,7 @@ mod tests {
     }
 
     fn notice(archive: &std::path::Path, label: &str) -> Option<String> {
-        let (_, notices, _) = super::listing(archive, None, &|_, _, _| true, label).ok()?;
+        let (_, notices, _) = super::listing(archive, None, GO, label).ok()?;
         notices.into_iter().next()
     }
 
@@ -903,8 +903,7 @@ mod tests {
             notice(&commented, label).as_deref(),
             Some("Comentario del archivo: line one [31mline two")
         );
-        let (entries, _, comments) =
-            super::listing(&commented, None, &|_, _, _| true, label).unwrap();
+        let (entries, _, comments) = super::listing(&commented, None, GO, label).unwrap();
         assert_eq!(entries.len(), 1);
         let comments = comments.unwrap();
         assert!(comments.archive.starts_with("line one"));

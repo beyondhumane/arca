@@ -1,5 +1,5 @@
 use super::io::{collect_rar_sources, RarSourceLimits};
-use crate::test_support::Room;
+use crate::test_support::{Room, GO};
 use arca_core::Error;
 use std::fs;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -16,8 +16,7 @@ fn tree(room: &Room) -> std::path::PathBuf {
 fn rar_source_walk_lists_directories_as_members_in_order() {
     let room = Room::new();
     let source = tree(&room);
-    let sources =
-        collect_rar_sources(&[source], &RarSourceLimits::WRITER, &|_, _, _| true).unwrap();
+    let sources = collect_rar_sources(&[source], &RarSourceLimits::WRITER, GO).unwrap();
     let names: Vec<_> = sources.iter().map(|s| s.name.as_str()).collect();
     assert_eq!(
         names,
@@ -49,10 +48,10 @@ fn rar_source_walk_stops_at_each_ceiling_before_growing_the_list() {
         },
     ];
     for limits in cases {
-        let result = collect_rar_sources(std::slice::from_ref(&source), &limits, &|_, _, _| true);
+        let result = collect_rar_sources(std::slice::from_ref(&source), &limits, GO);
         assert!(matches!(result, Err(Error::Limit(_))), "{result:?}");
     }
-    assert!(collect_rar_sources(&[source], &writer, &|_, _, _| true).is_ok());
+    assert!(collect_rar_sources(&[source], &writer, GO).is_ok());
 }
 
 #[test]
@@ -103,8 +102,7 @@ fn rar_source_walk_handles_a_deep_tree_without_recursion() {
     }
     fs::create_dir_all(&dir).unwrap();
     fs::write(dir.join("leaf.txt"), b"leaf").unwrap();
-    let sources =
-        collect_rar_sources(&[source], &RarSourceLimits::WRITER, &|_, _, _| true).unwrap();
+    let sources = collect_rar_sources(&[source], &RarSourceLimits::WRITER, GO).unwrap();
     assert_eq!(sources.len(), 402);
     assert!(sources.last().unwrap().name.ends_with("/d/leaf.txt"));
 }

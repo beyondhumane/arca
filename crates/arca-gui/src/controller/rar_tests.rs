@@ -1,6 +1,7 @@
 use super::jobs_tests::{refuses_every_edit, settle, settle_within};
 use super::*;
 use crate::i18n::Lang;
+use crate::test_support::GO;
 use std::time::Duration;
 
 fn fixture(name: &str) -> PathBuf {
@@ -260,7 +261,7 @@ fn switching_between_rar_sevenz_and_zip_keeps_passwords_scoped_to_the_archive() 
         Format::Zip,
         Codec::Store,
         Level::STORE,
-        &|_, _, _| true,
+        GO,
         (Some("zip-secret"), false),
     )
     .unwrap();
@@ -361,7 +362,7 @@ fn rar_open_file_obeys_the_worker_cancellation_callback() {
     let room = crate::test_support::Room::new();
     let archive = room.path("cancel-open.rar");
     fs::copy(fixture("plain.rar"), &archive).unwrap();
-    let entries = list_entries(&archive, None, &|_, _, _| true).unwrap().0;
+    let entries = list_entries(&archive, None, GO).unwrap().0;
     let entry = entries.iter().find(|e| !e.is_dir).unwrap();
     assert!(matches!(
         extract_one(&archive, entry, None, &|_, _, _| false),
@@ -520,7 +521,7 @@ fn a_rar_volume_set_is_created_and_opened_from_its_first_volume() {
         assert!(fs::metadata(&part).unwrap().len() <= 64 * 1024, "{n}");
     }
     let archive = arca_rar::RarArchive::open(&first, Some("contraseña")).unwrap();
-    archive.test(Some("contraseña"), &|_, _, _| true).unwrap();
+    archive.test(Some("contraseña"), GO).unwrap();
     let names: Vec<_> = archive.entries().iter().map(|e| e.name.clone()).collect();
     assert!(names.contains(&"source/noise.bin".to_string()), "{names:?}");
 }
@@ -622,7 +623,7 @@ fn rar_creation_rejects_unsupported_options_before_writing() {
                 volume: None,
             },
             strings(Lang::En),
-            &|_, _, _| true,
+            GO,
             &|_| Answer::Replace,
         );
         let error = result.unwrap_err();
@@ -698,7 +699,7 @@ fn rar_creation_refuses_symbolic_links_without_writing() {
     let result = run_job_blocking(
         rar_job(out.clone(), vec![source], Level::STORE),
         strings(Lang::En),
-        &|_, _, _| true,
+        GO,
         &|_| Answer::Cancel,
     );
     assert!(result.unwrap_err().contains("not followed"));

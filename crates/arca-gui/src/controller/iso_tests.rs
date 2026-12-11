@@ -1,5 +1,6 @@
 use super::jobs_tests::{refuses_every_edit, settle};
 use super::*;
+use crate::test_support::GO;
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -26,17 +27,17 @@ fn an_iso_opens_read_only_and_says_what_it_left_out() {
 #[test]
 fn single_entries_preview_and_extract_by_index() {
     let archive = fixture("rockridge.iso");
-    let entries = list_entries(&archive, None, &|_, _, _| true).unwrap().0;
+    let entries = list_entries(&archive, None, GO).unwrap().0;
     let index = entries.iter().position(|e| e.name == "readme.txt").unwrap();
     let mut out = Vec::new();
-    read_entry(&archive, index, &mut out, None, &|_, _, _| true).unwrap();
+    read_entry(&archive, index, &mut out, None, GO).unwrap();
     assert_eq!(out, b"hello from arca\n");
-    let path = extract_one(&archive, &entries[index], None, &|_, _, _| true).unwrap();
+    let path = extract_one(&archive, &entries[index], None, GO).unwrap();
     assert_eq!(fs::read(path).unwrap(), b"hello from arca\n");
-    let (good, bad) = test_archive(&archive, None, None, &|_, _, _| true).unwrap();
+    let (good, bad) = test_archive(&archive, None, None, GO).unwrap();
     assert_eq!((good, bad.len()), (5, 0));
     let only: HashSet<String> = ["readme.txt".to_string()].into();
-    let (good, bad) = test_archive(&archive, Some(&only), None, &|_, _, _| true).unwrap();
+    let (good, bad) = test_archive(&archive, Some(&only), None, GO).unwrap();
     assert_eq!((good, bad.len()), (1, 0));
 }
 

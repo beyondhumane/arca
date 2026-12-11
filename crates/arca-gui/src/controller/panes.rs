@@ -344,25 +344,8 @@ impl AppController {
 mod tests {
     use super::*;
 
-    pub(super) fn entry(name: &str) -> arca_core::Entry {
-        arca_core::Entry {
-            name: name.into(),
-            size: 0,
-            compressed_size: 0,
-            method: arca_core::Method::Store,
-            crc32: None,
-            is_dir: name.ends_with('/'),
-            mtime: None,
-            created: None,
-            accessed: None,
-            attributes: 0,
-            offset: 0,
-            raw_name: Vec::new(),
-            utf8: true,
-            encrypted: false,
-            zipcrypto: false,
-            aes_strength: None,
-        }
+    fn entry(name: &str) -> arca_core::Entry {
+        crate::test_support::entry(name, name.ends_with('/'), 0)
     }
 
     fn controller() -> AppController {

@@ -212,6 +212,7 @@ impl AppController {
 mod tests {
     use super::*;
     use crate::controller::jobs_tests::settle;
+    use crate::test_support::GO;
     use crate::Settings;
     use arca_core::{Codec, Level};
 
@@ -232,7 +233,7 @@ mod tests {
             });
         }
         let archive = dir.join("sums.zip");
-        arca_zip::create_zip(&archive, &sources, 1, None, &|_, _, _| true).unwrap();
+        arca_zip::create_zip(&archive, &sources, 1, None, GO).unwrap();
         archive
     }
 
@@ -285,16 +286,14 @@ mod tests {
     fn a_damaged_entry_is_a_row_with_its_error_and_a_stop_is_a_stop() {
         let room = tempfile::tempdir().unwrap();
         let archive = zip(room.path());
-        let entries = crate::list_entries(&archive, None, &|_, _, _| true)
-            .unwrap()
-            .0;
+        let entries = crate::list_entries(&archive, None, GO).unwrap().0;
         let mut data = std::fs::read(&archive).unwrap();
         let at = data.windows(9).position(|w| w == b"123456789").unwrap();
         data[at] ^= 0xff;
         let damaged = room.path().join("damaged.zip");
         std::fs::write(&damaged, &data).unwrap();
         let wanted = vec![true; entries.len()];
-        let rows = hash_entries(&damaged, &entries, &wanted, None, &|_, _, _| true).unwrap();
+        let rows = hash_entries(&damaged, &entries, &wanted, None, GO).unwrap();
         assert_eq!(rows.len(), 2);
         assert!(rows.iter().any(|row| row.sums.is_err()));
         assert!(matches!(
@@ -310,7 +309,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("sub")).unwrap();
         std::fs::write(dir.join("sub/abc.txt"), b"abc").unwrap();
         std::fs::write(dir.join("top.txt"), b"abc").unwrap();
-        let rows = hash_files(&[dir.join("sub"), dir.join("top.txt")], &|_, _, _| true).unwrap();
+        let rows = hash_files(&[dir.join("sub"), dir.join("top.txt")], GO).unwrap();
         let names: Vec<_> = rows.iter().map(|row| row.name.as_str()).collect();
         assert_eq!(names, ["sub/abc.txt", "top.txt"]);
         assert!(rows.iter().all(|row| row.sums.as_ref().unwrap()[2] == ABC));

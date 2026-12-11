@@ -23,27 +23,6 @@ fn wait_for_listing(shell: &mut Shell) {
     }
 }
 
-fn stored(name: String) -> arca_core::Entry {
-    arca_core::Entry {
-        raw_name: name.as_bytes().to_vec(),
-        name,
-        size: 1,
-        compressed_size: 1,
-        method: arca_core::Method::Store,
-        crc32: None,
-        is_dir: false,
-        mtime: None,
-        created: None,
-        accessed: None,
-        attributes: 0,
-        offset: 0,
-        utf8: true,
-        encrypted: false,
-        zipcrypto: false,
-        aes_strength: None,
-    }
-}
-
 fn press(pos: egui::Pos2, pressed: bool) -> egui::Event {
     egui::Event::PointerButton {
         pos,
@@ -764,10 +743,8 @@ fn a_ctrl_band_starts_from_the_rows_already_picked() {
     let mut shell = fresh_shell(&egui::Context::default());
     let state = &mut shell.controller.state;
     state.entries = ["dir/a.txt", "dir/b.txt", "dir/c.txt", "root.txt"]
-        .map(String::from)
-        .into_iter()
-        .map(stored)
-        .collect();
+        .map(|name| crate::test_support::entry(name, false, 1))
+        .into();
     state.active_pane_mut().checked = vec![true, false, false, false];
     state.active_pane_mut().directory = "dir/".into();
     let rows = shell.controller.visible_rows();
@@ -1391,7 +1368,9 @@ fn long_archive_shell(ctx: &egui::Context) -> Shell {
     let mut shell = fresh_shell(ctx);
     let state = &mut shell.controller.state;
     state.archive = Some(std::path::PathBuf::from("long.zip"));
-    state.entries = (0..80).map(|n| stored(format!("file{n:02}.txt"))).collect();
+    state.entries = (0..80)
+        .map(|n| crate::test_support::entry(&format!("file{n:02}.txt"), false, 1))
+        .collect();
     state.active_pane_mut().checked = vec![false; 80];
     shell
 }
