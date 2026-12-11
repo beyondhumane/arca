@@ -284,10 +284,7 @@ pub(crate) fn could_not(
     path: &Path,
     error: &std::io::Error,
 ) -> String {
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().to_string())
-        .unwrap_or_else(|| path.display().to_string());
+    let name = name_or_path(path);
     let what = fill(
         if copy { s.cannot_copy } else { s.cannot_move },
         &[("name", &name)],
@@ -853,7 +850,7 @@ impl AppController {
         // name is changing, and that one it is: renaming it is the point.
         let same = arca_core::extraction::claim_key(&a) == arca_core::extraction::claim_key(&b);
         if b.exists() && !same {
-            self.set_notice(fill(s.name_taken, &[("name", &leaf_name(&b))]), true);
+            self.set_notice(fill(s.name_taken, &[("name", &name_of(&b))]), true);
             return;
         }
         match fs::rename(&a, &b) {
@@ -907,7 +904,7 @@ impl AppController {
                 let notify = worker_notify(&tx, &stop, &hold);
                 let mut count = 0;
                 for (i, path) in picked.iter().enumerate() {
-                    let name = leaf_name(path);
+                    let name = name_of(path);
                     if !notify(i, picked.len(), &name) {
                         let _ = tx.send(Message::Failed(arca_core::Error::Cancelled.to_string()));
                         return;
@@ -954,7 +951,7 @@ impl AppController {
                 let notify = worker_notify(&tx, &stop, &hold);
                 let mut count = 0;
                 for (i, path) in picked.iter().enumerate() {
-                    let name = leaf_name(path);
+                    let name = name_of(path);
                     if !notify(i, picked.len(), &name) {
                         let _ = tx.send(Message::Failed(arca_core::Error::Cancelled.to_string()));
                         return;
@@ -1003,12 +1000,6 @@ impl AppController {
             }
             Err(e) => self.set_notice(e.to_string(), true),
         }
-    }
-
-    /// Whether rows dragged inside the window can land on a folder here: a
-    /// zip takes a rewrite, and the disk takes a rename.
-    pub(crate) fn can_drop(&self) -> bool {
-        self.writable() || self.on_disk()
     }
 
     /// Whether every carried root sits on the same volume as the target, so
@@ -1210,15 +1201,7 @@ impl AppController {
         if !self.on_disk() {
             return;
         }
-        let leaf = self
-            .state
-            .active_pane()
-            .directory
-            .trim_end_matches('/')
-            .rsplit('/')
-            .next()
-            .unwrap_or("")
-            .to_string();
+        let leaf = leaf_of(&self.state.active_pane().directory).to_string();
         self.state.window_title = if leaf.is_empty() {
             "Arca".to_string()
         } else {
@@ -1249,11 +1232,7 @@ impl AppController {
                     self.entries_changed();
                 }
                 Err(error) => {
-                    let name = ancestor
-                        .trim_end_matches('/')
-                        .rsplit('/')
-                        .next()
-                        .unwrap_or("");
+                    let name = leaf_of(&ancestor);
                     self.state.notice =
                         format!("{}: {error}", if name.is_empty() { "/" } else { name });
                     self.state.error = true;
@@ -1443,10 +1422,7 @@ impl AppController {
             .iter()
             .map(|text| {
                 let path = PathBuf::from(text);
-                let label = path
-                    .file_name()
-                    .map(|name| name.to_string_lossy().to_string())
-                    .unwrap_or_else(|| text.clone());
+                let label = name_or_path(&path);
                 Place {
                     kind: PlaceKind::Pinned,
                     label,
@@ -1631,7 +1607,7 @@ impl AppController {
 
 fn picked_subject(s: &'static crate::i18n::Strings, picked: &[PathBuf]) -> String {
     match picked {
-        [one] => leaf_name(one),
+        [one] => name_of(one),
         many => fill(s.items_carried, &[("n", &many.len().to_string())]),
     }
 }
@@ -1681,7 +1657,7 @@ pub(crate) fn trash_item(path: &Path) -> Result<(), String> {
     let (files, info) = (trash.join("files"), trash.join("info"));
     fs::create_dir_all(&files).map_err(|e| e.to_string())?;
     fs::create_dir_all(&info).map_err(|e| e.to_string())?;
-    let leaf = leaf_name(&path);
+    let leaf = name_of(&path);
     let (target, sheet) = (1..10_000)
         .map(|n| {
             let name = if n == 1 {

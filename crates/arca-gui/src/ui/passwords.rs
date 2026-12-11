@@ -140,7 +140,7 @@ impl Shell {
                 if busy {
                     ui.spinner();
                 }
-                ui.label(RichText::new(&status).color(hex(p.muted)));
+                muted(ui, &status);
             });
             ui.add_space(6.0);
             ui.add_enabled_ui(!busy, |ui| {
@@ -222,10 +222,7 @@ impl Shell {
             let s = self.controller.s();
             self.passwords.message = Some(match result {
                 Ok(path) => {
-                    let name = path
-                        .file_name()
-                        .map(|n| n.to_string_lossy().to_string())
-                        .unwrap_or_default();
+                    let name = name_of(&path);
                     (fill(s.vault_set_aside_done, &[("name", &name)]), false)
                 }
                 Err(error) => (crate::controller::vault_error(s, &error), true),

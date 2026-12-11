@@ -1,4 +1,5 @@
-use super::theme::{hex, palette_of, text_font, text_size};
+use super::theme::{hex, palette_of, text_font};
+use super::widgets::small_muted;
 use super::Shell;
 use crate::controller::disk_path;
 use crate::tree::Folder;
@@ -329,11 +330,7 @@ impl Shell {
                                         &super::dialogs::shortcut_label(key, s),
                                     );
                                 }
-                                ui.label(
-                                    egui::RichText::new(what)
-                                        .size(text_size(ui.style(), -1.0))
-                                        .color(hex(p.muted)),
-                                );
+                                small_muted(ui, what);
                                 ui.add_space(10.0);
                             }
                         });

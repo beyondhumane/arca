@@ -1,5 +1,5 @@
 use super::{worker_notify, AppAction, AppController, Message, Task};
-use crate::fill;
+use crate::{fill, name_or_path};
 use arca_compare::{compare, Change, Difference, Options, Side};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
@@ -134,12 +134,6 @@ impl<T> Reports<T> {
 
 pub(crate) type CompareState = Reports<Comparison>;
 
-pub(super) fn label(path: &Path) -> String {
-    path.file_name()
-        .map(|n| n.to_string_lossy().to_string())
-        .unwrap_or_else(|| path.display().to_string())
-}
-
 impl AppController {
     pub(crate) fn start_compare(&mut self, first: Option<PathBuf>, second: PathBuf) {
         let (first, password) = match first {
@@ -159,7 +153,7 @@ impl AppController {
             }
         };
         let s = self.s();
-        let (names, other) = (label(&first), label(&second));
+        let (names, other) = (name_or_path(&first), name_or_path(&second));
         let subject = fill(s.compare_subject, &[("a", &names), ("b", &other)]);
         let report = self.compare.sender();
         let reads = [first.clone(), second.clone()];
@@ -365,7 +359,7 @@ mod tests {
         assert!(app.comparison().is_none());
         let task = app.state.tasks.last().expect("a task");
         assert_eq!(task.status, TaskStatus::Failed);
-        let expected = fill(app.s().compare_locked, &[("name", &label(&second))]);
+        let expected = fill(app.s().compare_locked, &[("name", &name_or_path(&second))]);
         assert_eq!(task.result, expected);
     }
 }

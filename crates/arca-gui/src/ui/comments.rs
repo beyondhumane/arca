@@ -1,9 +1,9 @@
 //! Reading and changing comments.
 
-use super::theme::{hex, mono_font, palette_of};
+use super::theme::mono_font;
 use super::widgets::*;
 use super::*;
-use eframe::egui::{self, RichText};
+use eframe::egui;
 
 /// What the comment window is editing: the archive's own comment, or the
 /// one on the entry named `entry`.
@@ -59,12 +59,7 @@ impl Shell {
             .entry_comment(entry)
             .unwrap_or_default()
             .to_string();
-        let leaf = name
-            .trim_end_matches('/')
-            .rsplit('/')
-            .next()
-            .unwrap_or(&name)
-            .to_string();
+        let leaf = leaf_of(&name).to_string();
         self.comment_edit = Some(CommentEdit {
             entry: Some(name),
             title: fill(s.entry_comment_title, &[("name", &leaf)]),
@@ -77,13 +72,12 @@ impl Shell {
 
     pub(super) fn comment_dialog(&mut self, ui: &mut egui::Ui) {
         let s = self.controller.s();
-        let p = palette_of(ui.ctx());
         let Some(edit) = self.comment_edit.as_mut() else {
             return;
         };
         heading(ui, &edit.title);
         if edit.editable {
-            ui.label(RichText::new(s.comment_hint).color(hex(p.muted)));
+            muted(ui, s.comment_hint);
         }
         ui.add_space(6.0);
         let editor = egui::ScrollArea::vertical()

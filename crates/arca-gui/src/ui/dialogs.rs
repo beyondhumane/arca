@@ -363,7 +363,7 @@ impl Shell {
         let path = path.to_string();
         let from = self.controller.conflict_from().map(str::to_string);
         let dest = std::path::Path::new(&path);
-        let leaf = leaf_name(dest);
+        let leaf = name_or_path(dest);
         if self
             .conflict_name
             .as_ref()
@@ -706,7 +706,7 @@ impl Shell {
             .confirm_drop
             .iter()
             .flatten()
-            .map(|path| leaf_name(path))
+            .map(|path| name_or_path(path))
             .collect();
         heading(ui, s.drop_title);
         ui.label(
@@ -917,7 +917,7 @@ impl Shell {
                     pick = codec_combo(ui, &self.controller, "compress-method", codec, Some(200.0));
                 }
                 Compressor::Codec { codec, .. } => {
-                    ui.label(RichText::new(self.controller.codec_name(codec)).color(hex(p.muted)));
+                    muted(ui, self.controller.codec_name(codec));
                 }
                 Compressor::SevenZ(compression) => {
                     sevenz_pick = sevenz_combo(ui, &self.controller, compression);
@@ -1099,7 +1099,7 @@ impl Shell {
                                 let glyph = if is_dir { icon::FOLDER } else { icon::FILE };
                                 let ink = if is_dir { p.focus } else { p.muted };
                                 ui.label(theme::icon_text(glyph).size(15.0).color(hex(ink)));
-                                let name = leaf_name(path);
+                                let name = name_or_path(path);
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {

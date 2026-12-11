@@ -289,12 +289,7 @@ impl Shell {
                 .iter()
                 .map(|entry| {
                     let path = entry.name.replace('\\', "/");
-                    let name = path
-                        .trim_end_matches('/')
-                        .rsplit('/')
-                        .next()
-                        .unwrap_or(&path)
-                        .to_string();
+                    let name = leaf_of(&path).to_string();
                     Hit {
                         name,
                         path,
@@ -455,7 +450,7 @@ impl Shell {
                 egui::vec2(ui.available_width(), height),
                 egui::Layout::centered_and_justified(egui::Direction::TopDown),
                 |ui| {
-                    ui.label(RichText::new(text).color(hex(p.muted)));
+                    muted(ui, text);
                 },
             );
         } else {
@@ -582,12 +577,7 @@ mod tests {
 
     fn hit(path: &str) -> Hit {
         let is_dir = path.ends_with('/');
-        let name = path
-            .trim_end_matches('/')
-            .rsplit('/')
-            .next()
-            .unwrap_or(path)
-            .to_string();
+        let name = leaf_of(path).to_string();
         Hit {
             name,
             path: path.to_string(),

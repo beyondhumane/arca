@@ -1,7 +1,6 @@
 //! Controller protocol and pure runtime projections.
 
 use super::jobs::TaskId;
-use super::leaf_name;
 use crate::archive_ops::*;
 use crate::i18n::Lang;
 use crate::model::*;
@@ -335,11 +334,11 @@ pub(crate) fn clock(seconds: f64) -> String {
 pub(crate) fn subject_of(job: &Job) -> String {
     match job {
         Job::Extract { archives, .. } => match archives.split_first() {
-            Some((only, [])) => leaf_name(only),
-            Some((_, rest)) => format!("{} +{}", leaf_name(&archives[0]), rest.len()),
+            Some((only, [])) => name_of(only),
+            Some((_, rest)) => format!("{} +{}", name_of(&archives[0]), rest.len()),
             None => String::new(),
         },
-        Job::Compress { out, .. } => leaf_name(out),
+        Job::Compress { out, .. } => name_of(out),
         Job::Test { archive, .. }
         | Job::Password { archive, .. }
         | Job::Delete { archive, .. }
@@ -349,7 +348,7 @@ pub(crate) fn subject_of(job: &Job) -> String {
         | Job::Rename { archive, .. }
         | Job::Add { archive, .. }
         | Job::Comment { archive, .. }
-        | Job::Repair { archive, .. } => leaf_name(archive),
+        | Job::Repair { archive, .. } => name_of(archive),
         // Here the file is the installer, and its name already has the version.
         Job::Update { installer, .. } => {
             installer.rsplit('/').next().unwrap_or_default().to_string()

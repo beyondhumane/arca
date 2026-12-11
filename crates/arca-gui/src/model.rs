@@ -122,6 +122,14 @@ pub(crate) fn name_of(p: &Path) -> String {
         .unwrap_or_default()
 }
 
+/// The name at the end of `p`, or the whole of it for a root such as `C:\`,
+/// which has no name of its own.
+pub(crate) fn name_or_path(p: &Path) -> String {
+    p.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| p.display().to_string())
+}
+
 pub(crate) fn archive_stem(p: &Path) -> String {
     let p = arca_core::volumes::whole_name(p);
     let name = name_of(&p);

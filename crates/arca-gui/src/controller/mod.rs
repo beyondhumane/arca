@@ -59,7 +59,7 @@ pub(crate) use state::{AppState, UpdateCheck};
 use crate::archive_ops::*;
 use crate::model::*;
 use crate::settings::Settings;
-use crate::tree::{children_of, entries_under, kind_of, parent_of, search_under, Row};
+use crate::tree::{children_of, entries_under, kind_of, leaf_of, parent_of, search_under, Row};
 use crate::{
     clipboard,
     i18n::{strings, Strings},
@@ -202,12 +202,6 @@ fn wait_while_held(
         std::thread::sleep(std::time::Duration::from_millis(60));
     }
     !stop.load(Ordering::Relaxed)
-}
-
-fn leaf_name(path: &Path) -> String {
-    path.file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default()
 }
 
 fn unique_stamp() -> u128 {
@@ -623,7 +617,7 @@ impl AppController {
         // overwritten by the next folder added.
         if self.state.output_name.is_empty() && !self.state.pending_inputs.is_empty() {
             self.state.output_name =
-                leaf_name(&quick_output(&self.state.pending_inputs, self.state.format));
+                name_of(&quick_output(&self.state.pending_inputs, self.state.format));
         }
         self.state.view = View::Add;
     }
@@ -802,7 +796,7 @@ impl AppController {
     pub(crate) fn set_create_format(&mut self, format: Format) {
         let suggested = |format| {
             (!self.state.pending_inputs.is_empty())
-                .then(|| leaf_name(&quick_output(&self.state.pending_inputs, format)))
+                .then(|| name_of(&quick_output(&self.state.pending_inputs, format)))
         };
         if let (Some(old), Some(new)) = (suggested(self.state.format), suggested(format)) {
             if old == self.state.output_name {
@@ -1489,7 +1483,7 @@ impl AppController {
         let mut moves: Vec<(String, String)> = Vec::new();
         for root in roots {
             let from = root.trim_end_matches('/').to_string();
-            let leaf = from.rsplit('/').next().unwrap_or(&from).to_string();
+            let leaf = leaf_of(&from).to_string();
             let to = format!("{target}{leaf}");
             // Already there, or into itself: nothing to do rather than a
             // rewrite that changes nothing.
@@ -2146,7 +2140,7 @@ impl AppController {
                     // list for nothing at all.
                     self.state.window_title = format!(
                         "{} - Arca{}",
-                        leaf_name(&path),
+                        name_of(&path),
                         read_only_suffix(detect(&path))
                     );
                     // Opening clears the status line; one still standing here is
@@ -2450,8 +2444,7 @@ impl AppController {
         };
         // Against the name the entry is filed under, not the label, which
         // carries the folder a search found the row in.
-        let trimmed = row.path.trim_end_matches('/');
-        if name == trimmed.rsplit('/').next().unwrap_or(trimmed) {
+        if name == leaf_of(&row.path) {
             return;
         }
         let s = self.s();
@@ -2587,7 +2580,7 @@ impl AppController {
         if let Some(format) = detect(&path) {
             self.state.format = format;
         }
-        self.state.window_title = format!("{} - Arca", leaf_name(&path));
+        self.state.window_title = format!("{} - Arca", name_of(&path));
         self.reset_browser_panes();
         self.state.archive_password = None;
         // Whatever was cut belonged to the listing being replaced, and so did

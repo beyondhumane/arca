@@ -56,10 +56,7 @@ impl Shell {
             .map(|view| view.name.clone());
         let name = viewed
             .or_else(|| entry.as_ref().map(|entry| entry.name.clone()))
-            .map(|name| {
-                let trimmed = name.trim_end_matches('/');
-                trimmed.rsplit('/').next().unwrap_or(trimmed).to_string()
-            })
+            .map(|name| leaf_of(&name).to_string())
             .unwrap_or_else(|| s.view_word.to_string());
         let on_disk = self.controller.on_disk();
         let look = self.controller.state.viewing.as_ref().map(|view| view.look);

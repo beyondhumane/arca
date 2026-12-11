@@ -118,18 +118,11 @@ fn label_of(id: u64, archive: Option<&PathBuf>, directory: &str, root: &str) -> 
     if let Some(archive) = archive {
         return TabLabel {
             id,
-            name: archive
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_default(),
+            name: name_of(archive),
             archive: true,
         };
     }
-    let leaf = directory
-        .trim_end_matches('/')
-        .rsplit('/')
-        .next()
-        .unwrap_or("");
+    let leaf = leaf_of(directory);
     TabLabel {
         id,
         name: if leaf.is_empty() { root } else { leaf }.to_string(),

@@ -172,7 +172,7 @@ fn folder_row(
 }
 
 /// The leaf of a path: the name at the end, without the folders in front.
-fn leaf_of(path: &str) -> &str {
+pub(crate) fn leaf_of(path: &str) -> &str {
     let path = path.trim_end_matches('/');
     path.rsplit('/').next().unwrap_or(path)
 }

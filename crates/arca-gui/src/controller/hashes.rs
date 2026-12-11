@@ -1,6 +1,6 @@
-use super::compare::{label, Reports};
+use super::compare::Reports;
 use super::{worker_notify, AppAction, AppController, Message, Task};
-use crate::{archive_stem, collect_files, detect, fill};
+use crate::{archive_stem, collect_files, detect, fill, name_or_path};
 use arca_core::hash::Algorithm;
 use arca_core::{Entry, Error, Result};
 use rayon::prelude::*;
@@ -158,7 +158,7 @@ impl AppController {
         let roots = self.selected_disk_paths();
         let folder = roots.first()?.parent()?;
         Some((
-            label(folder),
+            name_or_path(folder),
             roots.clone(),
             0,
             Box::new(move |notify| hash_files(&roots, notify)),

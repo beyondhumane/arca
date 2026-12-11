@@ -25,7 +25,7 @@ mod themes;
 mod widgets;
 
 use crate::controller::disk::Volume;
-use crate::tree::children_of;
+use crate::tree::{children_of, leaf_of};
 use crate::*;
 use actions::*;
 use eframe::egui;
@@ -138,7 +138,7 @@ pub(crate) fn inspect(path: &std::path::Path, pinned: bool, walk: bool) -> Props
     let meta = std::fs::symlink_metadata(path).ok();
     let is_dir = meta.as_ref().is_some_and(|m| m.is_dir());
     let mut props = Props {
-        name: leaf_name(path),
+        name: name_or_path(path),
         path: path.to_path_buf(),
         is_dir,
         size: meta
@@ -671,7 +671,7 @@ impl Shell {
     /// dropping" on, a small menu asks instead. Inside an archive there is
     /// only moving.
     pub(crate) fn drop_rows(&mut self, roots: Vec<String>, target: String) {
-        if roots.is_empty() || !self.controller.can_drop() || !self.background_idle() {
+        if roots.is_empty() || !self.controller.can_change() || !self.background_idle() {
             return;
         }
         if !self.controller.on_disk() {
@@ -779,8 +779,7 @@ impl Shell {
         let p = theme::palette_of(ctx);
         let first = payload.0.first().cloned().unwrap_or_default();
         let is_dir = first.ends_with('/');
-        let leaf = first.trim_end_matches('/');
-        let leaf = leaf.rsplit('/').next().unwrap_or(leaf);
+        let leaf = leaf_of(&first);
         let name = if payload.0.len() > 1 {
             fill(s.items_carried, &[("n", &payload.0.len().to_string())])
         } else {
@@ -1142,10 +1141,7 @@ impl Shell {
                 let Some(archive) = self.controller.state.archive.clone() else {
                     return;
                 };
-                let name = archive
-                    .file_name()
-                    .map(|name| name.to_string_lossy().to_string())
-                    .unwrap_or_default();
+                let name = name_of(&archive);
                 let directory = archive
                     .parent()
                     .map(PathBuf::from)
@@ -1166,8 +1162,7 @@ impl Shell {
         if !self.controller.can_change() {
             return;
         }
-        let trimmed = path.trim_end_matches('/');
-        let label = trimmed.rsplit('/').next().unwrap_or(trimmed).to_string();
+        let label = leaf_of(path).to_string();
         self.renaming_in_tree = in_tree;
         self.rename_value = label.clone();
         self.focus_rename = true;
@@ -2241,10 +2236,7 @@ impl Shell {
 
     pub(crate) fn crumbs(&self) -> Vec<(String, String)> {
         let root = if let Some(archive) = &self.controller.state.archive {
-            archive
-                .file_name()
-                .map(|name| name.to_string_lossy().to_string())
-                .unwrap_or_default()
+            name_of(archive)
         } else if self.controller.on_disk() {
             self.controller.s().computer_word.to_string()
         } else {
@@ -2398,14 +2390,6 @@ fn paste_plan(roots: &[String], cut: bool, target: &str) -> PastePlan {
         }
     }
     plan
-}
-
-/// The name at the end of `path`, or the whole path when it has none, as a
-/// drive root does.
-fn leaf_name(path: &Path) -> String {
-    path.file_name()
-        .map(|name| name.to_string_lossy().to_string())
-        .unwrap_or_else(|| path.display().to_string())
 }
 
 /// The folder the extraction picker opens in: the one holding the archive,

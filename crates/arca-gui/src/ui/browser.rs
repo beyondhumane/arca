@@ -1,4 +1,4 @@
-use super::theme::{alpha, hex, icon_font, icon_text, palette_of, text_font, text_size, Palette};
+use super::theme::{alpha, hex, icon_font, icon_text, palette_of, text_font, Palette};
 use super::widgets::*;
 use super::*;
 use crate::settings::BrowserView;
@@ -300,12 +300,7 @@ impl Shell {
         let rows = self
             .controller
             .rows_for(&path, "", (SortColumn::Name, true), false, false);
-        let title = path
-            .trim_end_matches('/')
-            .rsplit('/')
-            .next()
-            .unwrap_or(&path)
-            .to_string();
+        let title = leaf_of(&path).to_string();
         let width = 300.0_f32.min(ui.ctx().content_rect().width() - 32.0);
         let screen = ui.ctx().content_rect();
         // Below the row and inset from its left edge; above it if the
@@ -343,7 +338,7 @@ impl Shell {
                         ui.separator();
                         ui.add_space(4.0);
                         if rows.is_empty() {
-                            ui.label(RichText::new(s.empty_folder).color(hex(p.muted)));
+                            muted(ui, s.empty_folder);
                         }
                         for row in rows.iter().take(SHOWN) {
                             egui::containers::Sides::new()
@@ -387,13 +382,12 @@ impl Shell {
                                 );
                         }
                         if rows.len() > SHOWN {
-                            ui.label(
-                                RichText::new(fill(
+                            small_muted(
+                                ui,
+                                fill(
                                     s.more_items,
                                     &[("count", &(rows.len() - SHOWN).to_string())],
-                                ))
-                                .size(text_size(ui.style(), -1.0))
-                                .color(hex(p.muted)),
+                                ),
                             );
                         }
                     });
@@ -420,7 +414,7 @@ impl Shell {
             } else {
                 ui.label(RichText::new("Arca").font(theme::display(24.0)));
             }
-            ui.label(RichText::new(s.drop_here).color(hex(p.muted)));
+            muted(ui, s.drop_here);
             ui.add_space(14.0);
             ui.horizontal(|ui| {
                 let width = 2.0 * 140.0 + ui.spacing().item_spacing.x;
@@ -457,9 +451,8 @@ impl Shell {
                 .controller
                 .state
                 .archive
-                .as_ref()
-                .and_then(|a| a.file_name())
-                .map(|n| n.to_string_lossy().into_owned())
+                .as_deref()
+                .map(name_of)
                 .unwrap_or_default();
             ui.add(egui::Label::new(RichText::new(name).color(hex(p.muted))).truncate());
             ui.add_space(16.0);
@@ -474,7 +467,6 @@ impl Shell {
 
     fn empty_state(&self, ui: &mut egui::Ui) {
         let s = self.controller.s();
-        let p = palette_of(ui.ctx());
         let state = &self.controller.state;
         if state.listing {
             self.opening_state(ui);
@@ -490,7 +482,7 @@ impl Shell {
         };
         ui.add_space(40.0);
         ui.vertical_centered(|ui| {
-            ui.label(RichText::new(text).color(hex(p.muted)));
+            muted(ui, text);
         });
     }
 
@@ -618,6 +610,10 @@ impl Shell {
                 // The grips go down after every header so that they sit on
                 // top of them; a grip laid under the next header lost to it.
                 for (slot, column, edge) in edges {
+                    // Only as tall as the header, which is where every list of
+                    // files on the machine puts it. One down the length of the
+                    // list made a press near any column edge a resize rather
+                    // than the start of a selection.
                     let handle = Rect::from_min_max(
                         egui::pos2(edge - 4.0, header.top()),
                         egui::pos2(edge + 4.0, header.bottom()),
@@ -950,7 +946,7 @@ impl Shell {
             return;
         }
         if rows.is_empty() {
-            ui.label(RichText::new(s.empty_folder).color(hex(p.muted)));
+            muted(ui, s.empty_folder);
             self.empty_space(ui, Some(pane));
             return;
         }
@@ -1330,7 +1326,6 @@ impl Shell {
     /// is plain.
     fn open_with_menu(&mut self, ui: &mut egui::Ui, path: &std::path::Path, enabled: bool) {
         let s = self.controller.s();
-        let p = palette_of(ui.ctx());
         if cfg!(windows) {
             if menu_entry(ui, icon::APP_WINDOW, s.open_with, "", enabled).clicked() {
                 self.controller.open_with(path, None);
@@ -1344,7 +1339,7 @@ impl Shell {
             ui.menu_button(label, |ui| {
                 ui.set_min_width(200.0);
                 if apps.is_empty() {
-                    ui.label(RichText::new(s.no_opener).color(hex(p.muted)));
+                    muted(ui, s.no_opener);
                 }
                 fitted(ui, |ui| {
                     for app in &apps {

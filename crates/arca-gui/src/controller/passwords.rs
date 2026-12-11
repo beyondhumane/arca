@@ -184,10 +184,7 @@ impl AppController {
     }
 
     fn keep_typed(&mut self, archive: &Path, password: Zeroizing<String>) {
-        let name = archive
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_default();
+        let name = name_of(archive);
         let keyring = &mut self.state.saved.keyring;
         if keyring
             .entries

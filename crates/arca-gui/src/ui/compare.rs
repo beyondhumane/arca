@@ -1,4 +1,4 @@
-use super::theme::{hex, mono_font, palette_of, text_size};
+use super::theme::{hex, mono_font, palette_of};
 use super::widgets::*;
 use super::*;
 use arca_compare::Change;
@@ -130,11 +130,7 @@ impl Shell {
                 });
         }
         ui.add_space(6.0);
-        ui.label(
-            RichText::new(s.compare_legend)
-                .size(text_size(ui.style(), -1.0))
-                .color(hex(p.muted)),
-        );
+        small_muted(ui, s.compare_legend);
         let mut close = false;
         Self::footer_buttons(ui, |ui| {
             close = primary_button(ui, s.close_word, true).clicked();

@@ -36,7 +36,7 @@ fn a_tar_gz_can_be_changed_and_the_change_taken_back() {
     app.open(archive.clone());
     settle(&mut app);
     assert!(app.writable());
-    assert!(app.can_drop());
+    assert!(app.can_change());
     app.run_job(Job::Delete {
         archive: archive.clone(),
         names: vec!["source/a.txt".into()],

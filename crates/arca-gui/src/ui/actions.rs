@@ -1,4 +1,5 @@
 use super::{COMPACT_SIZE, NORMAL_SIZE};
+use crate::tree::leaf_of;
 use crate::*;
 use std::path::PathBuf;
 
@@ -126,12 +127,7 @@ impl RowAction {
     ) -> String {
         match self.destination(row, directory) {
             Some(path) if path != directory => {
-                let leaf = path
-                    .trim_end_matches('/')
-                    .rsplit('/')
-                    .next()
-                    .unwrap_or(&path);
-                format!("{label} {}", fill(s.in_named, &[("name", leaf)]))
+                format!("{label} {}", fill(s.in_named, &[("name", leaf_of(&path))]))
             }
             _ => label.to_string(),
         }

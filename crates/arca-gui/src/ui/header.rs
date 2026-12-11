@@ -751,7 +751,7 @@ impl Shell {
                 let recent = self.controller.state.settings.recent.clone();
                 ui.menu_button(s.recent_group, |ui| {
                     for path in recent.iter().take(RECENT_MAX) {
-                        let name = leaf_name(Path::new(path));
+                        let name = name_or_path(Path::new(path));
                         if ui
                             .add_enabled(idle, egui::Button::new(name))
                             .on_hover_text(path)

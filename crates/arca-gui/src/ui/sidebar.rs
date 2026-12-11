@@ -169,10 +169,7 @@ impl Shell {
                 if !rail && !recent.is_empty() {
                     group_label(ui, s.recent_group);
                     for path in recent.iter().take(RECENT_MAX) {
-                        let name = std::path::Path::new(path)
-                            .file_name()
-                            .map(|name| name.to_string_lossy().to_string())
-                            .unwrap_or_else(|| path.clone());
+                        let name = name_or_path(std::path::Path::new(path));
                         let open_now = self
                             .controller
                             .state
@@ -274,9 +271,8 @@ impl Shell {
             .controller
             .state
             .archive
-            .as_ref()
-            .and_then(|archive| archive.file_name())
-            .map(|name| name.to_string_lossy().to_string())
+            .as_deref()
+            .map(name_of)
             .unwrap_or_default();
         let current = self.controller.state.active_pane().directory.clone();
         let mut event = None;
