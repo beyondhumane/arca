@@ -2212,6 +2212,7 @@ impl Shell {
             return;
         }
         let last = rows.len() - 1;
+        let current = current.map(|index| index.min(last));
         let Some(index) = cursor_step(key, current, last) else {
             return;
         };

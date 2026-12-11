@@ -1509,3 +1509,19 @@ fn quick_double_clicks_in_a_row_each_open_something() {
     run(time + 2.0, vec![button(true)]);
     assert!(!run(time + 2.02, vec![button(false)]), "too slow to pair");
 }
+
+#[test]
+fn shift_up_from_a_cursor_past_the_end_selects_up_to_the_last_row() {
+    let room = crate::test_support::Room::new();
+    std::fs::write(room.path("a.txt"), b"a").unwrap();
+    std::fs::write(room.path("b.txt"), b"b").unwrap();
+    let mut shell = fresh_shell(&egui::Context::default());
+    shell.controller.browse_disk(&room.path(""));
+    wait_for_listing(&mut shell);
+    let last = shell.controller.visible_rows().len() - 1;
+    shell.controller.state.active_pane_mut().cursor = Some(last + 5);
+    shell.list_key("arrowup", egui::Modifiers::SHIFT);
+    assert_eq!(shell.controller.state.active_pane().cursor, Some(last - 1));
+    let rows = shell.controller.visible_rows();
+    assert!(shell.controller.is_checked(&rows[last]));
+}
