@@ -43,6 +43,18 @@ fn read_text(path: &Path) -> Option<String> {
     std::fs::read_to_string(path).ok()
 }
 
+fn theme_index(icon_dirs: &[PathBuf], name: &str) -> Option<(Vec<PathBuf>, String)> {
+    let roots: Vec<PathBuf> = icon_dirs
+        .iter()
+        .map(|base| base.join(name))
+        .filter(|root| root.is_dir())
+        .collect();
+    let index = roots
+        .iter()
+        .find_map(|root| read_text(&root.join("index.theme")))?;
+    Some((roots, index))
+}
+
 impl Desktop {
     pub(crate) fn new(data_dirs: &[PathBuf], icon_dirs: &[PathBuf], wanted: &[String]) -> Desktop {
         let mut globs: HashMap<String, (u32, String)> = HashMap::new();
@@ -73,15 +85,7 @@ impl Desktop {
                 continue;
             }
             seen.push(name.clone());
-            let roots: Vec<PathBuf> = icon_dirs
-                .iter()
-                .map(|base| base.join(&name))
-                .filter(|root| root.is_dir())
-                .collect();
-            let Some(index) = roots
-                .iter()
-                .find_map(|root| read_text(&root.join("index.theme")))
-            else {
+            let Some((roots, index)) = theme_index(icon_dirs, &name) else {
                 continue;
             };
             let (dirs, inherits) = parse_index(&index);
@@ -90,17 +94,9 @@ impl Desktop {
                 themes.push(Theme { roots, dirs });
             }
         }
-        let hicolor: Vec<PathBuf> = icon_dirs
-            .iter()
-            .map(|base| base.join("hicolor"))
-            .filter(|root| root.is_dir())
-            .collect();
-        if let Some(index) = hicolor
-            .iter()
-            .find_map(|root| read_text(&root.join("index.theme")))
-        {
+        if let Some((roots, index)) = theme_index(icon_dirs, "hicolor") {
             themes.push(Theme {
-                roots: hicolor,
+                roots,
                 dirs: parse_index(&index).0,
             });
         }

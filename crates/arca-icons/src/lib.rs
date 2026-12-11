@@ -133,8 +133,8 @@ mod windows_impl {
     use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL};
     use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
     use windows::Win32::UI::Shell::{
-        SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGFI_SMALLICON, SHGFI_TYPENAME,
-        SHGFI_USEFILEATTRIBUTES,
+        SHGetFileInfoW, SHFILEINFOW, SHGFI_FLAGS, SHGFI_ICON, SHGFI_LARGEICON, SHGFI_SMALLICON,
+        SHGFI_TYPENAME, SHGFI_USEFILEATTRIBUTES,
     };
     use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, HICON, ICONINFO};
 
@@ -151,7 +151,7 @@ mod windows_impl {
         s.encode_utf16().chain(std::iter::once(0)).collect()
     }
 
-    pub fn lookup(name: &str, is_dir: bool, large: bool) -> Option<Icon> {
+    fn file_info(name: &str, is_dir: bool, flags: SHGFI_FLAGS) -> Option<SHFILEINFOW> {
         // A bare name, never a path: a caller must not be able to make this
         // reach into the filesystem by passing something absolute.
         let leaf = name.rsplit(['/', '\\']).next().unwrap_or(name);
@@ -165,26 +165,32 @@ mod windows_impl {
             FILE_ATTRIBUTE_NORMAL
         };
 
-        unsafe {
-            // USEFILEATTRIBUTES is the flag that makes this a question about a
-            // name instead of about a file. Without it the shell would go
-            // looking on disk for something that is not there.
-            let ok = SHGetFileInfoW(
+        // USEFILEATTRIBUTES is the flag that makes this a question about a
+        // name instead of about a file. Without it the shell would go
+        // looking on disk for something that is not there.
+        let ok = unsafe {
+            SHGetFileInfoW(
                 PCWSTR(text.as_ptr()),
                 attrs,
                 Some(&mut info),
                 std::mem::size_of::<SHFILEINFOW>() as u32,
-                SHGFI_ICON
-                    | if large {
-                        SHGFI_LARGEICON
-                    } else {
-                        SHGFI_SMALLICON
-                    }
-                    | SHGFI_USEFILEATTRIBUTES,
-            );
-            if ok == 0 || info.hIcon.is_invalid() {
-                return None;
-            }
+                flags | SHGFI_USEFILEATTRIBUTES,
+            )
+        };
+        (ok != 0).then_some(info)
+    }
+
+    pub fn lookup(name: &str, is_dir: bool, large: bool) -> Option<Icon> {
+        let size = if large {
+            SHGFI_LARGEICON
+        } else {
+            SHGFI_SMALLICON
+        };
+        let info = file_info(name, is_dir, SHGFI_ICON | size)?;
+        if info.hIcon.is_invalid() {
+            return None;
+        }
+        unsafe {
             let icon = to_rgba(info.hIcon);
             let _ = DestroyIcon(info.hIcon);
             icon
@@ -194,36 +200,14 @@ mod windows_impl {
     /// The shell's own words for this kind of file, which is what the Explorer
     /// puts in its Type column and WinRAR copies.
     pub fn type_name(name: &str, is_dir: bool) -> Option<String> {
-        let leaf = name.rsplit(['/', '\\']).next().unwrap_or(name);
-        let asked = if leaf.is_empty() { "file" } else { leaf };
-        let text = wide(asked);
-
-        let mut info = SHFILEINFOW::default();
-        let attrs = if is_dir {
-            FILE_ATTRIBUTE_DIRECTORY
-        } else {
-            FILE_ATTRIBUTE_NORMAL
-        };
-
-        unsafe {
-            let ok = SHGetFileInfoW(
-                PCWSTR(text.as_ptr()),
-                attrs,
-                Some(&mut info),
-                std::mem::size_of::<SHFILEINFOW>() as u32,
-                SHGFI_TYPENAME | SHGFI_USEFILEATTRIBUTES,
-            );
-            if ok == 0 {
-                return None;
-            }
-            let end = info
-                .szTypeName
-                .iter()
-                .position(|c| *c == 0)
-                .unwrap_or(info.szTypeName.len());
-            let out = String::from_utf16_lossy(&info.szTypeName[..end]);
-            (!out.is_empty()).then_some(out)
-        }
+        let info = file_info(name, is_dir, SHGFI_TYPENAME)?;
+        let end = info
+            .szTypeName
+            .iter()
+            .position(|c| *c == 0)
+            .unwrap_or(info.szTypeName.len());
+        let out = String::from_utf16_lossy(&info.szTypeName[..end]);
+        (!out.is_empty()).then_some(out)
     }
 
     unsafe fn to_rgba(hicon: HICON) -> Option<Icon> {
