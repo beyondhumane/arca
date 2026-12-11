@@ -86,6 +86,32 @@ fn digest(index: usize, name: &str, sums: Result<Vec<String>>) -> Result<Digest>
     }
 }
 
+fn hash_each<'a>(
+    rows: &'a mut Vec<Digest>,
+    total: usize,
+    algorithms: &'a [Algorithm],
+    notify: Notify<'a>,
+) -> impl FnMut(usize, &Entry, &mut dyn Read) -> Result<()> + 'a {
+    move |i, entry, reader| {
+        let at = (rows.len(), total, entry.name.as_str());
+        let sums = hash_with(algorithms, notify, at, |out| {
+            Ok(std::io::copy(reader, out)?)
+        })?;
+        rows.push(digest(i, &entry.name, Ok(sums))?);
+        Ok(())
+    }
+}
+
+fn chosen(len: usize, picked: &[usize]) -> Vec<bool> {
+    let mut chosen = vec![false; len];
+    for &i in picked {
+        if let Some(slot) = chosen.get_mut(i) {
+            *slot = true;
+        }
+    }
+    chosen
+}
+
 pub fn digest_file(
     path: &Path,
     algorithms: &[Algorithm],
@@ -175,14 +201,7 @@ pub fn digest_entries(
             let mut a = arca_7z::SevenZArchive::open(arca_core::volumes::open(archive)?, password)?;
             a.extract(
                 &picked,
-                &mut |i, entry, reader| {
-                    let at = (rows.len(), total, entry.name.as_str());
-                    let sums = hash_with(algorithms, notify, at, |out| {
-                        Ok(std::io::copy(reader, out)?)
-                    })?;
-                    rows.push(digest(i, &entry.name, Ok(sums))?);
-                    Ok(())
-                },
+                &mut hash_each(&mut rows, total, algorithms, notify),
                 &mut |p| notify(p.entries_done, p.entries_total, p.name),
             )?;
         }
@@ -230,37 +249,19 @@ pub fn digest_entries(
         }
         Container::Extra => {
             let a = arca_extra::ExtraArchive::open_with_progress(archive, format, notify)?;
-            let mut chosen = vec![false; a.entries().len()];
-            for &i in &picked {
-                if let Some(slot) = chosen.get_mut(i) {
-                    *slot = true;
-                }
-            }
-            a.walk(&chosen, notify, &mut |i, entry, reader| {
-                let at = (rows.len(), total, entry.name.as_str());
-                let sums = hash_with(algorithms, notify, at, |out| {
-                    Ok(std::io::copy(reader, out)?)
-                })?;
-                rows.push(digest(i, &entry.name, Ok(sums))?);
-                Ok(())
-            })?;
+            a.walk(
+                &chosen(a.entries().len(), &picked),
+                notify,
+                &mut hash_each(&mut rows, total, algorithms, notify),
+            )?;
         }
         Container::Disk => {
             let a = arca_disk::DiskArchive::open_with_progress(archive, format, notify)?;
-            let mut chosen = vec![false; a.entries().len()];
-            for &i in &picked {
-                if let Some(slot) = chosen.get_mut(i) {
-                    *slot = true;
-                }
-            }
-            a.walk(&chosen, notify, &mut |i, entry, reader| {
-                let at = (rows.len(), total, entry.name.as_str());
-                let sums = hash_with(algorithms, notify, at, |out| {
-                    Ok(std::io::copy(reader, out)?)
-                })?;
-                rows.push(digest(i, &entry.name, Ok(sums))?);
-                Ok(())
-            })?;
+            a.walk(
+                &chosen(a.entries().len(), &picked),
+                notify,
+                &mut hash_each(&mut rows, total, algorithms, notify),
+            )?;
         }
         Container::Gz | Container::Xz | Container::Bz2 | Container::Zst => {
             if picked.contains(&0) {

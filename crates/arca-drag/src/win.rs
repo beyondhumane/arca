@@ -3,7 +3,7 @@
 //! drag the way the Explorer starts its own.
 
 use std::os::windows::ffi::OsStrExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
@@ -33,31 +33,7 @@ use windows::Win32::UI::Shell::{
     FILEDESCRIPTORW,
 };
 
-/// What one entry looks like to the shell before anything has been extracted.
-pub struct Item {
-    /// Where it lands relative to the drop, backslashes and all. The shell
-    /// makes any folders the path names.
-    pub name: String,
-    pub size: u64,
-    /// Seconds since the Unix epoch, when the archive recorded one.
-    pub mtime: Option<i64>,
-}
-
-/// What the drop turned out to be.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Effect {
-    None,
-    Copy,
-    Move,
-}
-
-/// Why an entry was not handed over. The shell treats a cancel as the user's
-/// own choice and stops quietly; a failure it reports.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Refused {
-    Cancelled,
-    Failed,
-}
+use crate::{Effect, Item, Refused};
 
 fn effect_of(e: DROPEFFECT) -> Effect {
     if e.0 & DROPEFFECT_MOVE.0 != 0 {
@@ -74,6 +50,13 @@ fn format(name: &str) -> u16 {
     // Registering a name that is already registered returns the same number,
     // which is how every program agrees on what these mean.
     unsafe { RegisterClipboardFormatW(PCWSTR(wide.as_ptr())) as u16 }
+}
+
+fn wide_path(path: &Path) -> Vec<u16> {
+    path.as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect()
 }
 
 struct Formats {
@@ -291,11 +274,7 @@ impl IDataObject_Impl for Source_Impl {
                     return Err(windows::Win32::Foundation::E_FAIL.into());
                 }
             };
-            let wide: Vec<u16> = path
-                .as_os_str()
-                .encode_wide()
-                .chain(std::iter::once(0))
-                .collect();
+            let wide = wide_path(&path);
             let stream = unsafe {
                 SHCreateStreamOnFileEx(
                     PCWSTR(wide.as_ptr()),
@@ -596,11 +575,7 @@ pub fn drag_files(paths: &[PathBuf]) -> Effect {
     with_ole(|| unsafe {
         let mut pidls: Vec<*mut ITEMIDLIST> = Vec::with_capacity(paths.len());
         for path in paths {
-            let wide: Vec<u16> = path
-                .as_os_str()
-                .encode_wide()
-                .chain(std::iter::once(0))
-                .collect();
+            let wide = wide_path(path);
             let mut pidl = std::ptr::null_mut();
             if SHParseDisplayName(PCWSTR(wide.as_ptr()), None::<&IBindCtx>, &mut pidl, 0, None)
                 .is_ok()

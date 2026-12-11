@@ -4,7 +4,7 @@
 //! file system is not one of those is listed as one raw file. No writing
 //! API is exposed.
 
-use arca_core::extraction::{self, Destination, Refused};
+use arca_core::extraction::{Destination, Refused};
 use arca_core::{Entry, Error, Format, Result};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -27,15 +27,8 @@ use fs::{Kind, Member, Run};
 const BUF: usize = 256 * 1024;
 const PREVIEW_LIMIT: u64 = 64 * 1024 * 1024;
 
-pub type Progress<'a> = dyn Fn(usize, usize, &str) -> bool + Sync + 'a;
-
-#[derive(Clone, Copy, Debug)]
-pub enum Conflict {
-    Overwrite,
-    Skip,
-    Rename,
-    Cancel,
-}
+pub use arca_core::extraction::Conflict;
+pub use arca_core::Progress;
 
 /// What a link entry points to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,18 +51,6 @@ pub struct DiskArchive {
     members: Vec<Member>,
     entries: Vec<Entry>,
     notices: Vec<String>,
-}
-
-/// Whether this crate reads `format`.
-pub fn handles(format: Format) -> bool {
-    matches!(
-        format,
-        Format::Img | Format::Vhd | Format::Vhdx | Format::Vmdk | Format::Dmg
-    )
-}
-
-pub fn read_only(format: Format) -> Error {
-    format.read_only()
 }
 
 impl DiskArchive {
@@ -271,12 +252,7 @@ impl DiskArchive {
         conflict: &dyn Fn(&Path) -> Conflict,
     ) -> Result<Extracted> {
         let mut destination = Destination::new(dest);
-        let mut ask = |path: &Path| match conflict(path) {
-            Conflict::Overwrite => extraction::Conflict::Overwrite,
-            Conflict::Skip => extraction::Conflict::Skip,
-            Conflict::Rename => extraction::Conflict::Rename,
-            Conflict::Cancel => extraction::Conflict::Cancel,
-        };
+        let mut ask = conflict;
         for (i, member) in self.members.iter().enumerate() {
             if selected(wanted, i) && member.kind == Kind::Dir {
                 destination.write_entry(
@@ -322,6 +298,7 @@ fn partition(
         base: p.start,
         len: p.len,
     };
+    let as_raw = || raw(format!("{index}.img"), p.start, p.len);
     let found = match fs::detect(&mut vol) {
         Ok(found) => found,
         Err(e) => {
@@ -330,17 +307,13 @@ fn partition(
         }
     };
     let Some(found) = found else {
-        members.push(raw(format!("{index}.img"), p.start, p.len));
+        members.push(as_raw());
         return Ok(());
     };
     let folder = format!("{index}.{}", found.tag());
-    match fs::list(found, &mut vol, runs, carry_on) {
+    let why = match fs::list(found, &mut vol, runs, carry_on) {
         Ok(listing) => {
-            members.push(Member {
-                entry: fs::entry(folder.clone(), 0, true, None),
-                kind: Kind::Dir,
-                runs: Vec::new(),
-            });
+            members.push(Member::dir(fs::entry(folder.clone(), 0, true, None)));
             notices.extend(
                 listing
                     .notices
@@ -353,35 +326,27 @@ fn partition(
                 member.entry.utf8 = true;
                 members.push(member);
             }
-            Ok(())
+            return Ok(());
         }
-        Err(Error::Cancelled) => Err(Error::Cancelled),
-        Err(e @ Error::Limit(_)) => Err(e),
-        Err(Error::Unsupported(why)) => {
-            notices.push(format!(
-                "partition {index} holds a {} file system Arca cannot read here ({why}); it is listed as a raw image",
-                found.label()
-            ));
-            members.push(raw(format!("{index}.img"), p.start, p.len));
-            Ok(())
-        }
-        Err(e) => {
-            notices.push(format!(
-                "partition {index} holds a damaged {} file system ({e}); it is listed as a raw image",
-                found.label()
-            ));
-            members.push(raw(format!("{index}.img"), p.start, p.len));
-            Ok(())
-        }
-    }
+        Err(e @ (Error::Cancelled | Error::Limit(_))) => return Err(e),
+        Err(Error::Unsupported(why)) => format!(
+            "holds a {} file system Arca cannot read here ({why})",
+            found.label()
+        ),
+        Err(e) => format!("holds a damaged {} file system ({e})", found.label()),
+    };
+    notices.push(format!(
+        "partition {index} {why}; it is listed as a raw image"
+    ));
+    members.push(as_raw());
+    Ok(())
 }
 
 fn raw(name: String, at: u64, len: u64) -> Member {
-    Member {
-        entry: fs::entry(name, len, false, None),
-        kind: Kind::File,
-        runs: vec![Run::Disk { at, len }],
-    }
+    Member::file(
+        fs::entry(name, len, false, None),
+        vec![Run::Disk { at, len }],
+    )
 }
 
 fn stem(path: &Path) -> String {

@@ -154,7 +154,7 @@ fn dangling() -> Error {
 
 fn write_octal(dest: &mut [u8], value: u64) {
     let width = dest.len() - 1;
-    let s = format!("{value:0width$o}", width = width);
+    let s = format!("{value:0width$o}");
     let b = s.as_bytes();
     let n = b.len().min(width);
     dest[..n].copy_from_slice(&b[b.len() - n..]);
@@ -329,32 +329,22 @@ impl<R: Read> TarReader<R> {
         if self.finished {
             return Ok(None);
         }
-        let (header, longer, name) = loop {
+        let (header, size, longer, name) = loop {
             self.raw.clear();
             let mut longer = Longer::default();
-            let header = loop {
+            let (header, size) = loop {
                 let mut header = [0u8; BLOCK];
                 // A tar that simply stops where a header would start is read as
                 // ended, as tar itself does; one that stops inside a header, or
                 // whose decompressor reports it cut short, is not.
                 if fill(&mut self.source, &mut header)? == 0 {
-                    self.finished = true;
-                    return if longer.is_empty() {
-                        Ok(None)
-                    } else {
-                        Err(dangling())
-                    };
+                    return self.end(&longer);
                 }
                 self.pos += BLOCK as u64;
                 self.record(&header);
 
                 if header.iter().all(|&b| b == 0) {
-                    self.finished = true;
-                    return if longer.is_empty() {
-                        Ok(None)
-                    } else {
-                        Err(dangling())
-                    };
+                    return self.end(&longer);
                 }
 
                 let declared = octal(&header[148..156], "checksum")? as u32;
@@ -381,7 +371,7 @@ impl<R: Read> TarReader<R> {
                     // The global header every `git archive` tarball starts with.
                     // Nothing in it names a file, so it is stepped over.
                     b'g' => self.payload(size, PAX_LIMIT).map(|_| ())?,
-                    _ => break header,
+                    _ => break (header, longer.size.unwrap_or(size)),
                 }
             };
 
@@ -410,8 +400,6 @@ impl<R: Read> TarReader<R> {
             let bare = without_current(&name);
             if bare.is_empty() {
                 if header[156] == b'5' || name.ends_with('/') || name == "." {
-                    let size = unsigned(&header[124..136], "size")?;
-                    let size = longer.size.unwrap_or(size);
                     self.skip(size)?;
                     if size == 0
                         && self.keep
@@ -424,13 +412,9 @@ impl<R: Read> TarReader<R> {
                 }
                 return Err(Error::Format("an entry without a name".into()));
             }
-            break (header, longer, bare.to_string());
+            break (header, size, longer, bare.to_string());
         };
 
-        let size = match longer.size {
-            Some(size) => size,
-            None => unsigned(&header[124..136], "size")?,
-        };
         let mtime = match longer.mtime {
             Some(mtime) => mtime,
             None => number(&header[136..148], "mtime")?,
@@ -491,6 +475,15 @@ impl<R: Read> TarReader<R> {
         }))
     }
 
+    fn end(&mut self, longer: &Longer) -> Result<Option<TarEntry>> {
+        self.finished = true;
+        if longer.is_empty() {
+            Ok(None)
+        } else {
+            Err(dangling())
+        }
+    }
+
     /// The data of an extension header, read whole and with its padding. Its
     /// size comes from the archive, so it is held to `limit` before anything
     /// is set aside for it.
@@ -530,7 +523,7 @@ impl<R: Read> TarReader<R> {
         if n != e.data {
             return Err(Error::Io(truncated()));
         }
-        let padding = (BLOCK - (e.data as usize % BLOCK)) % BLOCK;
+        let padding = padding(e.data);
         if padding > 0 {
             let mut discard = vec![0u8; padding];
             self.source.read_exact(&mut discard)?;
@@ -550,7 +543,7 @@ impl<R: Read> TarReader<R> {
         e: &TarEntry,
         f: impl FnOnce(&mut dyn Read) -> Result<T>,
     ) -> Result<T> {
-        let padding = (BLOCK - (e.data as usize % BLOCK)) % BLOCK;
+        let padding = padding(e.data);
         let mut data = Exact {
             source: &mut self.source,
             left: e.data,
@@ -596,6 +589,10 @@ impl<R: Read> Read for Exact<'_, R> {
         self.left -= n as u64;
         Ok(n)
     }
+}
+
+fn padding(size: u64) -> usize {
+    (BLOCK - (size % BLOCK as u64) as usize) % BLOCK
 }
 
 fn truncated() -> io::Error {
@@ -727,7 +724,7 @@ impl<W: Write> TarWriter<W> {
     }
 
     fn pad(&mut self, size: u64) -> Result<()> {
-        let padding = (BLOCK - (size % BLOCK as u64) as usize) % BLOCK;
+        let padding = padding(size);
         if padding > 0 {
             self.out.write_all(&[0u8; BLOCK][..padding])?;
         }
@@ -940,9 +937,7 @@ mod tests {
         write_octal(&mut h[136..148], 1_700_000_000);
         h[156] = kind;
         h[257..262].copy_from_slice(b"ustar");
-        let sum = checksum(&h);
-        write_octal(&mut h[148..155], u64::from(sum));
-        h[155] = b' ';
+        seal(&mut h);
         h.to_vec()
     }
 
@@ -953,16 +948,14 @@ mod tests {
     }
 
     fn pax(records: &[(&str, &str)]) -> Vec<u8> {
-        let mut out = Vec::new();
-        for (key, value) in records {
-            let body = format!(" {key}={value}\n");
-            let mut length = body.len() + 1;
-            while format!("{length}{body}").len() != length {
-                length += 1;
-            }
-            out.extend_from_slice(format!("{length}{body}").as_bytes());
-        }
-        out
+        records
+            .iter()
+            .flat_map(|(key, value)| pax_record(key, value))
+            .collect()
+    }
+
+    fn reseal(h: &mut [u8]) {
+        seal((&mut h[..BLOCK]).try_into().unwrap());
     }
 
     type Listed = (String, u64, i64, Vec<u8>);
@@ -987,9 +980,7 @@ mod tests {
         let with_mode = |field: &[u8]| {
             let mut h = header("tool", b'0', 0);
             h[100..108].copy_from_slice(field);
-            h[148..156].copy_from_slice(b"        ");
-            let sum = checksum(<&[u8; BLOCK]>::try_from(&h[..]).unwrap());
-            write_octal(&mut h[148..155], u64::from(sum));
+            reseal(&mut h);
             h.extend(end());
             let mut r = TarReader::new(&h[..]);
             r.next_entry().unwrap().unwrap().mode
@@ -1026,9 +1017,7 @@ mod tests {
     fn link_header(name: &str, kind: u8, target: &[u8]) -> Vec<u8> {
         let mut h = header(name, kind, 0);
         h[157..157 + target.len()].copy_from_slice(target);
-        h[148..156].copy_from_slice(b"        ");
-        let sum = checksum(<&[u8; BLOCK]>::try_from(&h[..]).unwrap());
-        write_octal(&mut h[148..155], u64::from(sum));
+        reseal(&mut h);
         h
     }
 
@@ -1201,6 +1190,23 @@ mod tests {
         let mut nameless = header("", b'0', 0);
         nameless.extend(end());
         assert!(names(&nameless).is_err());
+    }
+
+    #[test]
+    fn a_pax_size_that_runs_past_the_end_is_an_error_for_the_root_entry_too() {
+        let records = pax(&[("size", "600")]);
+        let mut tar = header("PaxHeaders/x", b'x', records.len() as u64);
+        tar.extend(padded(&records));
+        tar.extend(header("./", b'5', 0));
+        tar.extend(padded(b"short"));
+        assert!(names(&tar).is_err());
+        let mut whole = tar[..tar.len() - BLOCK].to_vec();
+        whole.extend(vec![0u8; 1024]);
+        whole.extend(header("a.txt", b'0', 0));
+        whole.extend(end());
+        let got = names(&whole).unwrap();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].0, "a.txt");
     }
 
     #[test]

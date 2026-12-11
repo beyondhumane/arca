@@ -1,18 +1,12 @@
+mod common;
+
 use arca_tar::TarWriter;
+use common::run_in;
 use std::fs::{self, File};
 use std::path::Path;
-use std::process::{Command, Output};
-
-fn run(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_arca"))
-        .current_dir(dir)
-        .args(args)
-        .output()
-        .unwrap()
-}
 
 fn ok(dir: &Path, args: &[&str]) -> (String, String) {
-    let output = run(dir, args);
+    let output = run_in(dir, args);
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(output.status.success(), "{args:?}: {stderr}");
     assert!(!stderr.contains("panicked"), "{stderr}");

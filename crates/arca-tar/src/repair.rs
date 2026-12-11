@@ -1,12 +1,12 @@
 //! Salvaging what can still be read from a damaged TAR.
 
+use crate::copy::STEP;
 use crate::{is_header, limits, without_current, TarReader, TarWriter, BLOCK};
 use arca_core::{Error, Result};
 use std::collections::HashSet;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 
 const MAX_REPORTED: usize = 10_000;
-const STEP: u64 = 4 << 20;
 
 /// A stretch of the archive that was given up on.
 pub struct Lost {
@@ -134,24 +134,23 @@ pub fn salvage<R: Read, W: Write, S: Read + Write + Seek>(
             spool.seek(SeekFrom::Start(0))?;
             to.copy_header(&e, &e.entry.name, None)?;
             to.copy_data(&mut (&mut *spool).take(n), n, &name, progress)?;
-            names.insert(without_current(&name).to_string());
-            report.kept.push(without_current(&name).to_string());
+            let kept = without_current(&name).to_string();
+            names.insert(kept.clone());
+            report.kept.push(kept);
         };
         drop(reader);
         if let Some((name, error)) = trouble {
             if matches!(error, Error::Cancelled) {
                 return Err(error);
             }
+            report.lose(src.at(), name, error.to_string());
             if let Some(why) = src.broken.take() {
                 report.stream = Some(why);
-                report.lose(src.at(), name, error.to_string());
                 return Ok(report);
             }
             if src.ended {
-                report.lose(src.at(), name, error.to_string());
                 return Ok(report);
             }
-            report.lose(src.at(), name, error.to_string());
         }
         if !resync(&mut src)? {
             if let Some(why) = src.broken.take() {

@@ -38,6 +38,24 @@ pub(crate) struct Member {
     pub runs: Vec<Run>,
 }
 
+impl Member {
+    pub fn dir(entry: Entry) -> Self {
+        Member {
+            entry,
+            kind: Kind::Dir,
+            runs: Vec::new(),
+        }
+    }
+
+    pub fn file(entry: Entry, runs: Vec<Run>) -> Self {
+        Member {
+            entry,
+            kind: Kind::File,
+            runs,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Listing {
     pub members: Vec<Member>,

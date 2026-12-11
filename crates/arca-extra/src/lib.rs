@@ -2,7 +2,7 @@
 //! exposed: Arca lists, tests, previews and extracts these formats and
 //! nothing else.
 
-use arca_core::extraction::{self, Destination, Refused};
+use arca_core::extraction::{Destination, Refused};
 use arca_core::{limits, Entry, Error, Format, Method, Result};
 use std::collections::HashMap;
 use std::fs::File;
@@ -20,15 +20,8 @@ mod stream;
 const BUF: usize = 256 * 1024;
 const PREVIEW_LIMIT: u64 = 64 * 1024 * 1024;
 
-pub type Progress<'a> = dyn Fn(usize, usize, &str) -> bool + Sync + 'a;
-
-#[derive(Clone, Copy, Debug)]
-pub enum Conflict {
-    Overwrite,
-    Skip,
-    Rename,
-    Cancel,
-}
+pub use arca_core::extraction::Conflict;
+pub use arca_core::Progress;
 
 /// What a link entry points to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,6 +67,12 @@ pub(crate) struct Member {
     pub sum: Option<u32>,
 }
 
+impl Member {
+    fn known_mode(&self) -> Option<u32> {
+        Some(self.mode).filter(|&m| m != 0)
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Parsed {
     pub members: Vec<Member>,
@@ -98,10 +97,6 @@ pub fn handles(format: Format) -> bool {
         format,
         Format::Cpio | Format::Ar | Format::Deb | Format::Rpm | Format::Cab | Format::Lzh
     )
-}
-
-pub fn read_only(format: Format) -> Error {
-    format.read_only()
 }
 
 impl ExtraArchive {
@@ -279,12 +274,7 @@ impl ExtraArchive {
         conflict: &dyn Fn(&Path) -> Conflict,
     ) -> Result<Extracted> {
         let mut destination = Destination::new(dest);
-        let mut ask = |path: &Path| match conflict(path) {
-            Conflict::Overwrite => extraction::Conflict::Overwrite,
-            Conflict::Skip => extraction::Conflict::Skip,
-            Conflict::Rename => extraction::Conflict::Rename,
-            Conflict::Cancel => extraction::Conflict::Cancel,
-        };
+        let mut ask = conflict;
         let chosen = |i: usize| selected(wanted, i);
         for (i, member) in self.members.iter().enumerate() {
             if chosen(i) && member.kind == Kind::Dir {
@@ -299,7 +289,7 @@ impl ExtraArchive {
         }
         let mut out = Extracted::default();
         self.walk(wanted, progress, &mut |i, entry, reader| {
-            let mode = Some(self.members[i].mode).filter(|&m| m != 0);
+            let mode = self.members[i].known_mode();
             if let Some(bytes) =
                 destination.write_file(&entry.name, false, entry.mtime, mode, reader, &mut ask)?
             {
@@ -310,12 +300,11 @@ impl ExtraArchive {
         })?;
         for (i, member) in self.members.iter().enumerate() {
             if let (true, Kind::Hard(target)) = (chosen(i), &member.kind) {
-                let mode = Some(member.mode).filter(|&m| m != 0);
                 if destination.write_hard_link(
                     &member.entry.name,
                     target,
                     member.entry.mtime,
-                    mode,
+                    member.known_mode(),
                     &mut ask,
                 )? {
                     out.files += 1;
@@ -508,16 +497,32 @@ impl Walker<'_, '_> {
     }
 }
 
-/// Exactly `left` bytes of `inner`: ending any earlier is an error.
+/// Exactly `left` bytes of `inner`: ending any earlier is an error, which
+/// names the file being read when there is one. The compressed streams,
+/// which must be `'static`, read their range without a name.
 pub(crate) struct Exact<'n, R> {
     inner: R,
     left: u64,
-    name: &'n str,
+    name: Option<&'n str>,
 }
 
 impl<'n, R: Read> Exact<'n, R> {
     pub(crate) fn new(inner: R, left: u64, name: &'n str) -> Self {
-        Exact { inner, left, name }
+        Exact {
+            inner,
+            left,
+            name: Some(name),
+        }
+    }
+}
+
+impl<R: Read> Exact<'static, R> {
+    pub(crate) fn unnamed(inner: R, left: u64) -> Self {
+        Exact {
+            inner,
+            left,
+            name: None,
+        }
     }
 }
 
@@ -531,36 +536,11 @@ impl<R: Read> Read for Exact<'_, R> {
             .min(usize::try_from(self.left).unwrap_or(usize::MAX));
         let got = self.inner.read(&mut buf[..want])?;
         if got == 0 {
-            return Err(io::Error::new(
-                io::ErrorKind::UnexpectedEof,
-                format!("the archive ends inside '{}'", self.name),
-            ));
-        }
-        self.left -= got as u64;
-        Ok(got)
-    }
-}
-
-/// An owned [`Exact`] for the compressed streams, which must be `'static`.
-pub(crate) struct Range<R> {
-    inner: R,
-    left: u64,
-}
-
-impl<R: Read> Read for Range<R> {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        if self.left == 0 || buf.is_empty() {
-            return Ok(0);
-        }
-        let want = buf
-            .len()
-            .min(usize::try_from(self.left).unwrap_or(usize::MAX));
-        let got = self.inner.read(&mut buf[..want])?;
-        if got == 0 {
-            return Err(io::Error::new(
-                io::ErrorKind::UnexpectedEof,
-                "the archive is truncated",
-            ));
+            let message = match self.name {
+                Some(name) => format!("the archive ends inside '{name}'"),
+                None => "the archive is truncated".into(),
+            };
+            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, message));
         }
         self.left -= got as u64;
         Ok(got)

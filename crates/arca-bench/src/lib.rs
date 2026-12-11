@@ -277,6 +277,13 @@ fn speed(bytes: usize, started: Instant) -> f64 {
     bytes as f64 / MB / started.elapsed().as_secs_f64().max(1e-9)
 }
 
+fn pool(threads: usize) -> Result<rayon::ThreadPool> {
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .build()
+        .map_err(|e| Error::Format(format!("could not create the thread pool: {e}")))
+}
+
 struct Batch {
     chunks: Vec<usize>,
     packed: codecs::Packed,
@@ -321,10 +328,7 @@ impl Bench<'_> {
     /// Compression runs until the time is up, then decompression runs over
     /// what they produced. None if stopped first.
     fn measure(&mut self, codec: Codec, threads: usize) -> Result<Option<Measurement>> {
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(threads)
-            .build()
-            .map_err(|e| Error::Format(format!("could not create the thread pool: {e}")))?;
+        let pool = pool(threads)?;
         let n = self.corpus.len();
         self.announce(codec, threads, Phase::Compressing);
         let mut kept: Vec<Batch> = Vec::new();
@@ -412,12 +416,8 @@ pub fn run(options: &Options, stop: &AtomicBool, events: &dyn Fn(Event<'_>)) -> 
         threads: options.threads,
         phase: Phase::Generating,
     }));
-    let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(options.threads)
-        .build()
-        .map_err(|e| Error::Format(format!("could not create the thread pool: {e}")))?;
-    let corpus = pool.install(|| corpus::generate(options.kind, corpus::SEED, options.chunks()));
-    drop(pool);
+    let corpus = pool(options.threads)?
+        .install(|| corpus::generate(options.kind, corpus::SEED, options.chunks()));
     let mut report = Report {
         options: options.clone(),
         rows: Vec::new(),

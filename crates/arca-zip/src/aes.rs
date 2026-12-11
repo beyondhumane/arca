@@ -158,10 +158,15 @@ pub(crate) fn seal(
     stream(&keys)?.apply_keystream(data);
     let mut mac = keys.mac()?;
     mac.update(data);
+    Ok((keys.verifier, auth_code(mac)))
+}
+
+/// WinZip AES keeps the first ten bytes of the HMAC-SHA1 tag.
+fn auth_code(mac: HmacSha1) -> [u8; AUTH_CODE] {
     let tag = mac.finalize().into_bytes();
     let mut auth = [0u8; AUTH_CODE];
     auth.copy_from_slice(&tag[..AUTH_CODE]);
-    Ok((keys.verifier, auth))
+    auth
 }
 
 // The authentication code is checked before returning a single byte: a wrong
@@ -264,10 +269,7 @@ impl<W: std::io::Write> AesWriter<W> {
     }
 
     pub fn finish(self) -> (W, [u8; AUTH_CODE], u64) {
-        let tag = self.mac.finalize().into_bytes();
-        let mut auth = [0u8; AUTH_CODE];
-        auth.copy_from_slice(&tag[..AUTH_CODE]);
-        (self.inner, auth, self.written)
+        (self.inner, auth_code(self.mac), self.written)
     }
 }
 
@@ -334,10 +336,7 @@ impl<R: std::io::Read> AesReader<R> {
             self.mac.update(&skip[..n]);
             self.remaining -= n as u64;
         }
-        let tag = self.mac.finalize().into_bytes();
-        let mut auth = [0u8; AUTH_CODE];
-        auth.copy_from_slice(&tag[..AUTH_CODE]);
-        Ok(auth)
+        Ok(auth_code(self.mac))
     }
 }
 
@@ -362,40 +361,28 @@ impl<R: std::io::Read> std::io::Read for AesReader<R> {
 mod tests {
     use super::*;
 
+    fn wrapped(password: &str, plain: &[u8]) -> Vec<u8> {
+        let mut data = plain.to_vec();
+        let (salt, verifier, auth) = encrypt(password, &mut data).unwrap();
+        [&salt[..], &verifier, &data, &auth].concat()
+    }
+
     #[test]
     fn round_trip_recovers_the_bytes() {
-        let mut data = b"something worth hiding".repeat(50);
-        let original = data.clone();
-        let (salt, verifier, auth) = encrypt("correct horse", &mut data).unwrap();
-        let mut body = Vec::new();
-        body.extend_from_slice(&salt);
-        body.extend_from_slice(&verifier);
-        body.extend_from_slice(&data);
-        body.extend_from_slice(&auth);
+        let original = b"something worth hiding".repeat(50);
+        let body = wrapped("correct horse", &original);
         assert_eq!(decrypt("correct horse", &body).unwrap(), original);
     }
 
     #[test]
     fn a_wrong_password_is_rejected() {
-        let mut data = b"secret".to_vec();
-        let (salt, verifier, auth) = encrypt("right", &mut data).unwrap();
-        let mut body = Vec::new();
-        body.extend_from_slice(&salt);
-        body.extend_from_slice(&verifier);
-        body.extend_from_slice(&data);
-        body.extend_from_slice(&auth);
+        let body = wrapped("right", b"secret");
         assert!(decrypt("wrong", &body).is_err());
     }
 
     #[test]
     fn a_tampered_byte_is_caught_by_the_authentication_code() {
-        let mut data = b"secret payload here".to_vec();
-        let (salt, verifier, auth) = encrypt("key", &mut data).unwrap();
-        let mut body = Vec::new();
-        body.extend_from_slice(&salt);
-        body.extend_from_slice(&verifier);
-        body.extend_from_slice(&data);
-        body.extend_from_slice(&auth);
+        let mut body = wrapped("key", b"secret payload here");
         let middle = SALT_256 + VERIFIER + 3;
         body[middle] ^= 0xFF;
         assert!(
