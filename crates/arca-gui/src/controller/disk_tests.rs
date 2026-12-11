@@ -1,5 +1,7 @@
 use super::disk::ancestors_of;
-use super::disk::{copy_tree, could_not, desktop_app, duplicate_target, split_exec};
+use super::disk::{
+    copy_tree, could_not, desktop_app, duplicate_target, split_exec, transfer_trees,
+};
 use super::*;
 use crate::test_support::Room;
 
@@ -547,4 +549,110 @@ fn a_name_can_change_only_its_case() {
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     assert_eq!(names, ["Note.txt"]);
+}
+
+fn carry_with(
+    picked: &[(std::path::PathBuf, String)],
+    dest: &Path,
+    copy: bool,
+    answer: crate::archive_ops::Answer,
+) -> Result<usize, String> {
+    let s = crate::i18n::strings(crate::i18n::Lang::En);
+    transfer_trees(
+        picked,
+        dest,
+        copy,
+        &|_, _, _| true,
+        &|_, _| (answer, None),
+        s,
+    )
+}
+
+#[test]
+fn replacing_a_folder_merges_it_and_keeps_what_only_the_destination_had() {
+    use crate::archive_ops::Answer;
+    for copy in [false, true] {
+        let room = Room::new();
+        for (path, text) in [
+            ("from/box/both.txt", "new"),
+            ("from/box/inner/new.txt", "new"),
+            ("from/box/.hidden", "new"),
+            ("to/box/both.txt", "old"),
+            ("to/box/only-here.txt", "kept"),
+            ("to/box/inner/old.txt", "kept"),
+        ] {
+            std::fs::create_dir_all(room.path(path).parent().unwrap()).unwrap();
+            std::fs::write(room.path(path), text).unwrap();
+        }
+        std::fs::create_dir_all(room.path("from/box/empty")).unwrap();
+        let picked = [(room.path("from/box"), "box".to_string())];
+        assert_eq!(
+            carry_with(&picked, &room.path("to"), copy, Answer::Replace),
+            Ok(1)
+        );
+        let read = |p: &str| std::fs::read_to_string(room.path(p)).unwrap();
+        assert_eq!(read("to/box/both.txt"), "new");
+        assert_eq!(read("to/box/only-here.txt"), "kept");
+        assert_eq!(read("to/box/inner/old.txt"), "kept");
+        assert_eq!(read("to/box/inner/new.txt"), "new");
+        assert_eq!(read("to/box/.hidden"), "new");
+        assert!(room.path("to/box/empty").is_dir());
+        assert_eq!(room.path("from/box").exists(), copy, "copy {copy}");
+    }
+}
+
+#[test]
+fn replacing_a_folder_with_itself_leaves_it_alone() {
+    use crate::archive_ops::Answer;
+    for copy in [false, true] {
+        let room = populated();
+        let before = std::fs::read_dir(room.path("nested")).unwrap().count();
+        let picked = [(room.path("nested"), "nested".to_string())];
+        assert_eq!(carry_with(&picked, &room.0, copy, Answer::Replace), Ok(0));
+        let spelled = room.path("nested").join("..");
+        assert_eq!(carry_with(&picked, &spelled, copy, Answer::Replace), Ok(0));
+        let shouted = room.0.join("NESTED");
+        if shouted.exists() {
+            let spelled = shouted.join("..");
+            assert_eq!(carry_with(&picked, &spelled, copy, Answer::Replace), Ok(0));
+        }
+        let inside = [(room.path("nested"), "nested".to_string())];
+        assert_eq!(
+            carry_with(&inside, &room.path("nested/deeper"), copy, Answer::Replace),
+            Ok(0)
+        );
+        assert_eq!(
+            std::fs::read_dir(room.path("nested")).unwrap().count(),
+            before
+        );
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn a_folder_with_a_file_in_use_is_not_half_moved() {
+    use crate::archive_ops::Answer;
+    use std::os::windows::fs::OpenOptionsExt;
+    let room = Room::new();
+    std::fs::create_dir_all(room.path("from/box")).unwrap();
+    std::fs::create_dir_all(room.path("to")).unwrap();
+    std::fs::write(room.path("from/box/free.txt"), "free").unwrap();
+    std::fs::write(room.path("from/box/busy.txt"), "busy").unwrap();
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(room.path("from/box/busy.txt"))
+        .unwrap();
+    let picked = [(room.path("from/box"), "box".to_string())];
+    assert!(carry_with(&picked, &room.path("to"), false, Answer::Replace).is_err());
+    drop(held);
+    assert_eq!(
+        std::fs::read_to_string(room.path("from/box/free.txt")).unwrap(),
+        "free"
+    );
+    assert_eq!(
+        std::fs::read_to_string(room.path("from/box/busy.txt")).unwrap(),
+        "busy"
+    );
+    assert!(!room.path("to/box").exists());
 }

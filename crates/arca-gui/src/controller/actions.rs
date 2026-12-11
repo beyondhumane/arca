@@ -57,6 +57,12 @@ pub(crate) struct Cut {
     // sign Windows gives that it happened.
     pub(super) paths: Vec<PathBuf>,
     pub(super) names: Vec<String>,
+    // A file beside those copies that a paste never touches. It goes with
+    // them only when something sweeps the temporary folder, which is no paste.
+    pub(super) witness: PathBuf,
+    // The archive's size and time when it was listed. The entries go by name,
+    // so if the archive changed since, the names may not be the ones copied.
+    pub(super) seen: Option<(u64, std::time::SystemTime)>,
 }
 
 // What the password window is standing in front of: a job the context menu

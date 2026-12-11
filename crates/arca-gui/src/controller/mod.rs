@@ -1133,10 +1133,8 @@ impl AppController {
     // directory first and those paths are what the shell is handed.
     //
     // A cut marks the rows and asks the shell to move rather than copy, which
-    // is what empties the temporary folder afterwards. It does not take the
-    // entries out of the archive: nothing tells this window whether the paste
-    // ever happened, and removing them on the guess that it did would lose them
-    // for good the moment somebody changed their mind.
+    // is what empties the temporary folder afterwards. The entries leave the
+    // archive only once that has happened; see `cut_landed`.
     pub(crate) fn clear_picked(&mut self) {
         self.cancel_preview();
         self.state
@@ -1180,6 +1178,40 @@ impl AppController {
     pub(crate) fn s(&self) -> &'static Strings {
         strings(self.state.settings.effective_lang())
     }
+    // Whether taking the ticked entries out by name takes exactly what lands
+    // on the disk: no entry left behind shares a ticked name, and no two
+    // ticked ones land on one path, which a case-blind disk or a renamed
+    // character would make them do.
+    fn cut_lands_whole(&self, dir: &Path) -> bool {
+        let mut named: HashMap<&str, usize> = HashMap::new();
+        for entry in &self.state.entries {
+            *named.entry(entry.name.as_str()).or_default() += 1;
+        }
+        let mut landing = HashSet::new();
+        self.state
+            .entries
+            .iter()
+            .zip(&self.state.active_pane().checked)
+            .filter(|(_, &on)| on)
+            .all(|(entry, _)| {
+                named.get(entry.name.as_str()) == Some(&1)
+                    && arca_core::safe_name(&entry.name).is_ok_and(|path| {
+                        landing.insert(arca_core::extraction::claim_key(&dir.join(path)))
+                    })
+            })
+    }
+
+    fn picked_files(&self, dir: &Path) -> Vec<PathBuf> {
+        self.state
+            .entries
+            .iter()
+            .zip(&self.state.active_pane().checked)
+            .filter(|(entry, &on)| on && !entry.is_dir)
+            .filter_map(|(entry, _)| arca_core::safe_name(&entry.name).ok())
+            .map(|path| dir.join(path))
+            .collect()
+    }
+
     pub(crate) fn selected_names(&self) -> Vec<String> {
         self.state
             .entries
@@ -1791,6 +1823,20 @@ impl AppController {
         Some(cut.paths)
     }
 
+    // Whether the cut waiting on a paste has had it.
+    //
+    // Windows never says. What it does instead, when the clipboard asked for a
+    // move rather than a copy, is take the files out of the folder they were
+    // handed over in, so their absence is the evidence, together with the
+    // witness beside them still being there: a sweep of the temporary folder
+    // takes that too. It is checked when the window gets the keyboard back,
+    // because pasting somewhere else means having gone somewhere else first.
+    //
+    // Only all of them counts. A cut that is half gone is more likely to be a
+    // paste still running than one that finished, and leaving the entries where
+    // they are costs nothing: they will still be there next time. Every way
+    // this can be wrong leaves the archive untouched, which is the side to be
+    // wrong on when there is no undo.
     pub(crate) fn cut_landed(&mut self) {
         let Some(cut) = &self.state.cut_pending else {
             return;
@@ -1798,7 +1844,16 @@ impl AppController {
         if self.blocked() || self.state.archive.as_ref() != Some(&cut.archive) {
             return;
         }
-        if cut.paths.iter().any(|p| p.exists()) {
+        let gone = |path: &Path| {
+            path.symlink_metadata()
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        };
+        if !cut.paths.iter().all(|p| gone(p)) {
+            return;
+        }
+        if gone(&cut.witness) || archive_seen(&cut.archive) != cut.seen {
+            self.state.cut_pending = None;
+            self.state.cut_names.clear();
             return;
         }
         let Some(cut) = self.state.cut_pending.take() else {
@@ -1866,6 +1921,7 @@ impl AppController {
         };
         // Only some archives can have entries taken out of them in place; from
         // any other a cut could never finish, so it is a copy.
+        let asked_cut = cut;
         let cut = cut && self.writable();
         let roots = self.selected_roots();
         if roots.is_empty() {
@@ -1888,6 +1944,14 @@ impl AppController {
         let dir = temp.join("Arca").join(format!("clip-{stamp:x}"));
         let previous = self.state.clip_dir.replace(dir.clone());
         let names = self.selected_names();
+        let cut = cut && self.cut_lands_whole(&dir);
+        let cut_kept = asked_cut && !cut && self.writable();
+        let files: Vec<PathBuf> = if cut {
+            self.picked_files(&dir)
+        } else {
+            Vec::new()
+        };
+        let witness = dir.with_extension("cut");
         // Before the old folder is thrown away further down: an earlier cut
         // still waiting was watching for those files to disappear, and this is
         // about to delete them itself.
@@ -1910,6 +1974,8 @@ impl AppController {
             archive: archive.clone(),
             paths: landed.clone(),
             names,
+            witness: witness.clone(),
+            seen: archive_seen(&archive),
         });
         // One clipboard at a time: a later copy deletes the folder of the one
         // before it and takes the clipboard over, so it runs after it.
@@ -1927,6 +1993,7 @@ impl AppController {
             .sum();
         let quiet = copies_quietly(bytes);
         let ready = fill(s.on_clipboard, &[("n", &roots.len().to_string())]);
+        let quiet = quiet && !cut_kept;
         let pw = self.state.archive_password.clone();
         self.state.close_when_done = false;
         let source = archive.clone();
@@ -1941,12 +2008,20 @@ impl AppController {
                 let ask = |_: &Path| Answer::Replace;
                 let outcome = extract(&archive, &dir, &wanted, &notify, &ask, pw.as_deref())
                     .map_err(|e| e.to_string())
-                    .and_then(|_| clipboard::set_files(&landed, cut).map(|()| landed.len()));
+                    .and_then(|_| {
+                        // A cut only stays one when every file it would take
+                        // out of the archive is on the disk to be pasted. A
+                        // link Windows would not make, or a file something
+                        // took away as it was written, leaves it a copy.
+                        let cut = cut && landed_whole(&files) && leave_witness(&witness).is_ok();
+                        clipboard::set_files(&landed, cut).map(|()| cut)
+                    });
                 // Only once the new list is on the clipboard: until that moment the
                 // old paths are still what a paste would reach for. A copy that
                 // never got there takes its own half-filled folder with it.
                 let stale = if outcome.is_ok() { previous } else { Some(dir) };
                 if let Some(stale) = stale {
+                    let _ = fs::remove_file(stale.with_extension("cut"));
                     let _ = fs::remove_dir_all(stale);
                 }
                 let _ = tx.send(match outcome {
@@ -1954,12 +2029,12 @@ impl AppController {
                     // announce itself either, and an empty message hands the
                     // status bar back to the summary of what is open. A large one
                     // had a row in Operations, and the row says it is done.
-                    Ok(_) => {
-                        if cut {
-                            let _ = tx.send(Message::CutReady);
-                        }
+                    Ok(true) => {
+                        let _ = tx.send(Message::CutReady);
                         Message::Done(if quiet { String::new() } else { ready })
                     }
+                    Ok(false) if cut || cut_kept => Message::Done(s.cut_kept_as_copy.to_string()),
+                    Ok(false) => Message::Done(if quiet { String::new() } else { ready }),
                     Err(why) => Message::Failed(fill(s.clipboard_failed, &[("why", &why)])),
                 });
             }),
@@ -1972,19 +2047,6 @@ impl AppController {
         self.state.cut_armed = armed.map(|cut| (id, cut));
     }
 
-    // Whether the cut waiting on a paste has had it.
-    //
-    // Windows never says. What it does instead, when the clipboard asked for a
-    // move rather than a copy, is take the files out of the folder they were
-    // handed over in, so their absence is the whole of the evidence. It is
-    // checked when the window gets the keyboard back, because pasting somewhere
-    // else means having gone somewhere else first.
-    //
-    // Only all of them counts. A cut that is half gone is more likely to be a
-    // paste still running than one that finished, and leaving the entries where
-    // they are costs nothing: they will still be there next time. Every way
-    // this can be wrong leaves the archive untouched, which is the side to be
-    // wrong on when there is no undo.
     pub(crate) fn open_file(&mut self, index: usize) {
         if self.on_disk() {
             self.open_disk_entry(index);
@@ -3557,4 +3619,26 @@ mod compressor_tests {
             assert_eq!(controller.compressor(), expected, "{format:?}");
         }
     }
+}
+
+fn landed_whole(files: &[PathBuf]) -> bool {
+    files
+        .iter()
+        .all(|path| path.symlink_metadata().is_ok_and(|meta| meta.is_file()))
+}
+
+fn archive_seen(archive: &Path) -> Option<(u64, std::time::SystemTime)> {
+    let meta = fs::metadata(archive).ok()?;
+    Some((meta.len(), meta.modified().ok()?))
+}
+
+// Dated 1980 so that anything sweeping the temporary folder by age takes it no
+// later than the copies beside it, which carry the archive's own dates.
+fn leave_witness(path: &Path) -> std::io::Result<()> {
+    let file = fs::File::create(path)?;
+    let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(315_532_800);
+    let times = fs::FileTimes::new().set_modified(old).set_accessed(old);
+    #[cfg(windows)]
+    let times = std::os::windows::fs::FileTimesExt::set_created(times, old);
+    file.set_times(times)
 }

@@ -119,7 +119,7 @@ fn disk_asker<'a>(
 /// Moves or copies each picked file or folder under `dest`, keeping names
 /// unless one is taken and the window says otherwise. The result is how
 /// many were carried over, or the message for the one that could not be.
-fn transfer_trees(
+pub(crate) fn transfer_trees(
     picked: &[(PathBuf, String)],
     dest: &Path,
     copy: bool,
@@ -135,7 +135,11 @@ fn transfer_trees(
         if !notify(i, total, leaf) {
             return Err(cancelled());
         }
+        if lands_on_itself(from, dest, leaf) {
+            continue;
+        }
         let mut to = dest.join(leaf);
+        let mut merge = false;
         if to.symlink_metadata().is_ok() {
             let (answer, name) = ask(&to, from);
             match answer {
@@ -150,36 +154,102 @@ fn transfer_trees(
                         to = free_name(&to, &claimed);
                     }
                 }
-                Answer::Replace | Answer::ReplaceAll => {
-                    let gone = if to.is_dir() {
-                        fs::remove_dir_all(&to)
-                    } else {
-                        fs::remove_file(&to)
-                    };
-                    gone.map_err(|e| could_not(s, copy, &to, &e))?;
-                }
+                Answer::Replace | Answer::ReplaceAll => merge = true,
             }
         }
         claimed.insert(arca_core::extraction::claim_key(&to));
-        if copy {
-            copy_tree(from, &to).map_err(|(path, e)| could_not(s, true, &path, &e))?;
-        } else if fs::rename(from, &to).is_err() {
-            // Across volumes a rename cannot do it: copy, then take the
-            // original away once every file is over.
-            copy_tree(from, &to).map_err(|(path, e)| could_not(s, false, &path, &e))?;
-            let gone = if from.is_dir() {
-                fs::remove_dir_all(from)
-            } else {
-                fs::remove_file(from)
-            };
-            gone.map_err(|e| could_not(s, false, from, &e))?;
-        }
+        let done = if merge {
+            replace_tree(from, &to, copy)
+        } else {
+            carry(from, &to, copy)
+        };
+        done.map_err(|(path, e)| could_not(s, copy, &path, &e))?;
         carried += 1;
     }
     if !notify(total, total, "") {
         return Err(cancelled());
     }
     Ok(carried)
+}
+
+// Whether `from`, put under `dest` as `leaf`, would land on itself or inside
+// itself. Compared after resolving both, so a difference in case, a junction
+// or a subst drive cannot hide it: a Replace there would delete the source.
+fn lands_on_itself(from: &Path, dest: &Path, leaf: &str) -> bool {
+    let (Ok(from), Ok(dest)) = (fs::canonicalize(from), fs::canonicalize(dest)) else {
+        return false;
+    };
+    dest.starts_with(&from) || fs::canonicalize(dest.join(leaf)).is_ok_and(|to| to == from)
+}
+
+type Failure = (PathBuf, std::io::Error);
+
+// Moves or copies `from` to a free `to`. A move falls back to copying
+// and deleting only when the two are on different volumes; any other refusal,
+// such as a file in use, is reported with nothing half moved.
+fn carry(from: &Path, to: &Path, copy: bool) -> Result<(), Failure> {
+    if copy {
+        return copy_tree(from, to);
+    }
+    match fs::rename(from, to) {
+        Ok(()) => Ok(()),
+        Err(e) if across_volumes(&e) => {
+            copy_tree(from, to)?;
+            remove_tree(from).map_err(|e| (from.to_path_buf(), e))
+        }
+        Err(e) => Err((from.to_path_buf(), e)),
+    }
+}
+
+fn across_volumes(error: &std::io::Error) -> bool {
+    const ERROR_NOT_SAME_DEVICE: i32 = 17;
+    error.kind() == std::io::ErrorKind::CrossesDevices
+        || (cfg!(windows) && error.raw_os_error() == Some(ERROR_NOT_SAME_DEVICE))
+}
+
+fn remove_tree(path: &Path) -> std::io::Result<()> {
+    if fs::symlink_metadata(path)?.is_dir() {
+        fs::remove_dir_all(path)
+    } else {
+        fs::remove_file(path)
+    }
+}
+
+// Replace, the way the Explorer does it: a folder over a folder merges, files
+// of the same name are overwritten and what only the destination had stays.
+// The source folder goes only once everything in it is over.
+fn replace_tree(from: &Path, to: &Path, copy: bool) -> Result<(), Failure> {
+    let at = |path: &Path| {
+        let path = path.to_path_buf();
+        move |e| (path, e)
+    };
+    let from_dir = fs::symlink_metadata(from).map_err(at(from))?.is_dir();
+    let to_dir = match fs::symlink_metadata(to) {
+        Ok(meta) => Some(meta.is_dir()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err((to.to_path_buf(), e)),
+    };
+    match (from_dir, to_dir) {
+        (_, None) | (false, Some(false)) => carry(from, to, copy),
+        (true, Some(true)) => {
+            let items = fs::read_dir(from)
+                .map_err(at(from))?
+                .collect::<std::io::Result<Vec<_>>>()
+                .map_err(at(from))?;
+            for item in items {
+                replace_tree(&item.path(), &to.join(item.file_name()), copy)?;
+            }
+            if copy {
+                Ok(())
+            } else {
+                fs::remove_dir(from).map_err(at(from))
+            }
+        }
+        _ => {
+            remove_tree(to).map_err(at(to))?;
+            carry(from, to, copy)
+        }
+    }
 }
 
 /// Copies a file, or a folder and everything under it, to `to`. The error
@@ -196,7 +266,8 @@ pub(crate) fn copy_tree(
     if meta.is_dir() {
         fs::create_dir_all(to).map_err(at(to))?;
         let items = fs::read_dir(from).map_err(at(from))?;
-        for item in items.flatten() {
+        for item in items {
+            let item = item.map_err(at(from))?;
             copy_tree(&item.path(), &to.join(item.file_name()))?;
         }
         Ok(())
