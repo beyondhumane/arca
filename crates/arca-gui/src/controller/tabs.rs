@@ -246,14 +246,12 @@ impl AppController {
         let free = self.state.browser.free;
         self.put_away();
         let at = self.tabs.active + 1;
-        self.tabs
-            .slots
-            .insert(at, Place::empty(Self::default_format(&self.state.settings)));
+        let format = Self::default_format(&self.state.settings);
+        self.tabs.slots.insert(at, Place::empty(format));
         self.tabs.ids.insert(at, self.tabs.next_id);
         self.tabs.next_id += 1;
         self.tabs.active = at;
-        let mut fresh = Place::empty(Self::default_format(&self.state.settings));
-        fresh.exchange(&mut self.state);
+        Place::empty(format).exchange(&mut self.state);
         self.state.browser.columns = columns;
         self.state.browser.free = free;
         self.forget_transient();

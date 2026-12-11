@@ -1,6 +1,5 @@
+use super::jobs_tests::{refuses_every_edit, settle};
 use super::*;
-use crate::i18n::Lang;
-use std::time::Duration;
 
 // The NTFS image arca-disk tests with, unpacked next to the test.
 fn ntfs(dir: &Path) -> PathBuf {
@@ -15,15 +14,6 @@ fn ntfs(dir: &Path) -> PathBuf {
     let path = dir.join("volume.img");
     fs::write(&path, data).unwrap();
     path
-}
-
-fn settle(controller: &mut AppController) {
-    let limit = Instant::now() + Duration::from_secs(10);
-    while controller.state.busy || controller.working() {
-        controller.receive();
-        assert!(Instant::now() < limit, "listing worker did not complete");
-        std::thread::sleep(Duration::from_millis(1));
-    }
 }
 
 #[test]
@@ -78,25 +68,5 @@ fn disk_image_entries_read_extract_and_test() {
 fn disk_image_mutation_jobs_are_rejected_before_touching_it() {
     let dir = tempfile::tempdir().unwrap();
     let archive = ntfs(dir.path());
-    let before = fs::read(&archive).unwrap();
-    let jobs = vec![
-        Job::Delete {
-            archive: archive.clone(),
-            names: vec!["empty-file".into()],
-            password: None,
-        },
-        Job::Add {
-            archive: archive.clone(),
-            inputs: vec![],
-            dir: String::new(),
-            codec: Codec::Store,
-            level: Level::STORE,
-            password: None,
-        },
-    ];
-    for job in jobs {
-        let result = run_job_blocking(job, strings(Lang::En), &|_, _, _| true, &|_| Answer::Cancel);
-        assert!(result.unwrap_err().contains("read-only"));
-        assert_eq!(fs::read(&archive).unwrap(), before);
-    }
+    refuses_every_edit(&archive, "empty-file", &["read-only"]);
 }

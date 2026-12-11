@@ -1,14 +1,6 @@
+use super::jobs_tests::settle;
 use super::*;
 use crate::test_support::Room;
-
-fn settle(controller: &mut AppController) {
-    let end = Instant::now() + std::time::Duration::from_secs(60);
-    while controller.state.busy || controller.working() {
-        assert!(!controller.receive());
-        assert!(Instant::now() < end, "worker did not complete");
-        std::thread::sleep(std::time::Duration::from_millis(2));
-    }
-}
 
 fn names(app: &AppController) -> Vec<String> {
     let mut names: Vec<String> = app.state.entries.iter().map(|e| e.name.clone()).collect();

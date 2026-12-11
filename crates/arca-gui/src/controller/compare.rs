@@ -2,7 +2,7 @@ use super::{worker_notify, AppAction, AppController, Message, Task};
 use crate::fill;
 use arca_compare::{compare, Change, Difference, Options, Side};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{channel, Receiver, TryRecvError};
+use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(crate) enum CompareFilter {
@@ -83,13 +83,58 @@ impl Comparison {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct CompareState {
-    jobs: Vec<Receiver<Comparison>>,
-    shown: Vec<Comparison>,
+/// Reports that tasks send back, shown one at a time in the order they came.
+pub(crate) struct Reports<T> {
+    jobs: Vec<Receiver<T>>,
+    shown: Vec<T>,
 }
 
-fn label(path: &Path) -> String {
+impl<T> Default for Reports<T> {
+    fn default() -> Self {
+        Self {
+            jobs: Vec::new(),
+            shown: Vec::new(),
+        }
+    }
+}
+
+impl<T> Reports<T> {
+    pub(super) fn sender(&mut self) -> Sender<T> {
+        let (report, reports) = channel();
+        self.jobs.push(reports);
+        report
+    }
+
+    pub(super) fn poll(&mut self) {
+        let shown = &mut self.shown;
+        self.jobs.retain(|rx| match rx.try_recv() {
+            Ok(found) => {
+                shown.push(found);
+                false
+            }
+            Err(TryRecvError::Empty) => true,
+            Err(TryRecvError::Disconnected) => false,
+        });
+    }
+
+    pub(super) fn first(&self) -> Option<&T> {
+        self.shown.first()
+    }
+
+    pub(super) fn first_mut(&mut self) -> Option<&mut T> {
+        self.shown.first_mut()
+    }
+
+    pub(super) fn close_first(&mut self) {
+        if !self.shown.is_empty() {
+            self.shown.remove(0);
+        }
+    }
+}
+
+pub(crate) type CompareState = Reports<Comparison>;
+
+pub(super) fn label(path: &Path) -> String {
     path.file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| path.display().to_string())
@@ -116,8 +161,7 @@ impl AppController {
         let s = self.s();
         let (names, other) = (label(&first), label(&second));
         let subject = fill(s.compare_subject, &[("a", &names), ("b", &other)]);
-        let (report, reports) = channel();
-        self.compare.jobs.push(reports);
+        let report = self.compare.sender();
         let reads = [first.clone(), second.clone()];
         let task = Task::new(
             s.comparing,
@@ -168,49 +212,30 @@ impl AppController {
     }
 
     pub(crate) fn poll_compare(&mut self) {
-        let state = &mut self.compare;
-        state.jobs.retain(|rx| match rx.try_recv() {
-            Ok(found) => {
-                state.shown.push(found);
-                false
-            }
-            Err(TryRecvError::Empty) => true,
-            Err(TryRecvError::Disconnected) => false,
-        });
+        self.compare.poll();
     }
 
     pub(crate) fn comparison(&self) -> Option<&Comparison> {
-        self.compare.shown.first()
+        self.compare.first()
     }
 
     pub(crate) fn comparison_mut(&mut self) -> Option<&mut Comparison> {
-        self.compare.shown.first_mut()
+        self.compare.first_mut()
     }
 
     pub(crate) fn close_comparison(&mut self) {
-        if !self.compare.shown.is_empty() {
-            self.compare.shown.remove(0);
-        }
+        self.compare.close_first();
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::controller::jobs_tests::settle;
     use crate::{Settings, TaskStatus};
     use arca_core::{Codec, Level};
     use std::io::Write;
     use std::time::{Duration, Instant};
-
-    fn settle(app: &mut AppController) {
-        let deadline = Instant::now() + Duration::from_secs(30);
-        while app.state.busy || app.working() {
-            assert!(Instant::now() < deadline, "tasks did not finish");
-            app.receive();
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        app.receive();
-    }
 
     fn zip(path: &Path, files: &[(&str, &[u8])]) {
         let mut w = arca_zip::ZipWriter::new(std::fs::File::create(path).unwrap());

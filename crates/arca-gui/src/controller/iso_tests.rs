@@ -1,20 +1,10 @@
+use super::jobs_tests::{refuses_every_edit, settle};
 use super::*;
-use crate::i18n::Lang;
-use std::time::Duration;
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../arca-iso/tests/fixtures")
         .join(name)
-}
-
-fn settle(controller: &mut AppController) {
-    let limit = Instant::now() + Duration::from_secs(10);
-    while controller.state.busy || controller.working() {
-        controller.receive();
-        assert!(Instant::now() < limit, "listing worker did not complete");
-        std::thread::sleep(Duration::from_millis(1));
-    }
 }
 
 #[test]
@@ -53,49 +43,7 @@ fn single_entries_preview_and_extract_by_index() {
 #[test]
 fn iso_mutation_jobs_are_rejected_before_touching_the_image() {
     let archive = fixture("plain.iso");
-    let before = fs::read(&archive).unwrap();
-    let jobs = vec![
-        Job::Password {
-            archive: archive.clone(),
-            current: None,
-            new: Some("no".into()),
-        },
-        Job::Delete {
-            archive: archive.clone(),
-            names: vec!["README.TXT".into()],
-            password: None,
-        },
-        Job::Rename {
-            archive: archive.clone(),
-            from: "README.TXT".into(),
-            to: "NEW.TXT".into(),
-            folder: false,
-            password: None,
-        },
-        Job::Move {
-            archive: archive.clone(),
-            moves: vec![("README.TXT".into(), "DOCS/README.TXT".into())],
-            password: None,
-        },
-        Job::NewFolder {
-            archive: archive.clone(),
-            name: "new/".into(),
-            password: None,
-        },
-        Job::Add {
-            archive: archive.clone(),
-            inputs: vec![],
-            dir: String::new(),
-            codec: Codec::Store,
-            level: Level::STORE,
-            password: None,
-        },
-    ];
-    for job in jobs {
-        let result = run_job_blocking(job, strings(Lang::En), &|_, _, _| true, &|_| Answer::Cancel);
-        assert!(result.unwrap_err().contains("read-only"));
-        assert_eq!(fs::read(&archive).unwrap(), before);
-    }
+    refuses_every_edit(&archive, "README.TXT", &["read-only"]);
     let mut controller = AppController::new(Settings::default());
     controller.state.format = Format::Iso;
     controller.prepare_compress(Vec::new());

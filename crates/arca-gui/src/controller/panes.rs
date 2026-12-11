@@ -66,6 +66,13 @@ impl AppController {
         self.state.last_click = None;
         self.state.renaming = None;
         self.cancel_preview();
+        self.retain_visible_selection();
+    }
+
+    fn nearest_dir(&mut self, path: &str) -> String {
+        let path = normalized_dir(path);
+        self.load_disk_ancestors(&path);
+        nearest_existing_dir(&self.state.entries, &path)
     }
 
     pub(crate) fn pane_rows(&self, pane: usize) -> std::rc::Rc<Vec<Row>> {
@@ -102,7 +109,6 @@ impl AppController {
         if self.state.browser.active != pane {
             self.state.browser.active = pane;
             self.pane_switched();
-            self.retain_visible_selection();
             if remember {
                 self.record_pane_history();
             }
@@ -147,8 +153,7 @@ impl AppController {
             self.navigate_in_place(path);
             return;
         }
-        self.load_disk_ancestors(&normalized_dir(&path));
-        let path = nearest_existing_dir(&self.state.entries, &path);
+        let path = self.nearest_dir(&path);
         let mut directories = vec![String::new()];
         let mut directory = String::new();
         for part in path.split('/').filter(|s| !s.is_empty()) {
@@ -171,24 +176,19 @@ impl AppController {
             .extend(directories.into_iter().skip(common).map(DirectoryPane::new));
         self.state.browser.active = self.state.browser.panes.len() - 1;
         self.pane_switched();
-        self.retain_visible_selection();
     }
 
     /// In free panes, going somewhere moves only the active pane there.
     fn navigate_in_place(&mut self, path: String) {
-        self.load_disk_ancestors(&normalized_dir(&path));
-        let path = nearest_existing_dir(&self.state.entries, &path);
+        let path = self.nearest_dir(&path);
         let active = self.state.browser.active;
         self.state.browser.panes[active] = DirectoryPane::new(path);
         self.pane_switched();
-        self.retain_visible_selection();
     }
 
     /// Opens `path` in a new pane right after the active one.
     pub(crate) fn open_in_pane(&mut self, path: &str) {
-        let path = normalized_dir(path);
-        self.load_disk_ancestors(&path);
-        let path = nearest_existing_dir(&self.state.entries, &path);
+        let path = self.nearest_dir(path);
         let at = self.state.browser.active + 1;
         self.state
             .browser
@@ -196,7 +196,6 @@ impl AppController {
             .insert(at, DirectoryPane::new(path));
         self.state.browser.active = at;
         self.pane_switched();
-        self.retain_visible_selection();
         self.record_pane_history();
     }
 
@@ -213,7 +212,6 @@ impl AppController {
             active.min(count - 2)
         };
         self.pane_switched();
-        self.retain_visible_selection();
         self.record_pane_history();
     }
 
@@ -244,10 +242,7 @@ impl AppController {
         self.state.browser = BrowserState::default();
         self.state.browser.columns = columns;
         self.state.browser.free = free;
-        self.state.active_pane_mut().directory.clear();
-        self.state.active_pane_mut().filter.clear();
         self.state.active_pane_mut().checked = vec![false; self.state.entries.len()];
-        self.state.active_pane_mut().cursor = None;
         self.navigate_panes(directory);
     }
 

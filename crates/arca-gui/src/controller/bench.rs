@@ -81,7 +81,7 @@ impl AppController {
 
     pub(crate) fn set_bench_threads(&mut self, threads: usize) {
         if !self.benchmark.running() {
-            self.benchmark.threads = threads.clamp(1, cores().max(1) * 4);
+            self.benchmark.threads = threads.clamp(1, cores() * 4);
         }
     }
 
