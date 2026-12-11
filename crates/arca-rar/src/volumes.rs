@@ -9,8 +9,8 @@ use super::naming::Naming;
 
 const MAX_VOLUMES: usize = super::create_limits::MAX_VOLUMES;
 const MAX_DIRECTORY_ENTRIES: usize = 100_000;
-const MAX_HEADERS: u64 = 100_000;
-const MAX_HEADER_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_HEADERS: u64 = reader::MAX_HEADERS;
+const MAX_HEADER_BYTES: u64 = super::create_limits::MAX_HEADER_BYTES;
 
 pub(super) struct Volumes {
     pub archives: Vec<Archive>,
