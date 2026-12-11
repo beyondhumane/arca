@@ -6,6 +6,53 @@ use super::sidebar::folder_children;
 use super::*;
 use crate::tree::Folder;
 
+/// A window on a controller with the default settings, not the ones saved
+/// on this machine.
+pub(super) fn fresh_shell(ctx: &egui::Context) -> Shell {
+    let mut shell = Shell::new(ctx, crate::Startup::Browse(None));
+    shell.controller = AppController::new(Settings::default());
+    shell
+}
+
+fn wait_for_listing(shell: &mut Shell) {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while shell.controller.state.busy || shell.controller.working() {
+        shell.controller.receive();
+        assert!(std::time::Instant::now() < end, "listing did not finish");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+}
+
+fn stored(name: String) -> arca_core::Entry {
+    arca_core::Entry {
+        raw_name: name.as_bytes().to_vec(),
+        name,
+        size: 1,
+        compressed_size: 1,
+        method: arca_core::Method::Store,
+        crc32: None,
+        is_dir: false,
+        mtime: None,
+        created: None,
+        accessed: None,
+        attributes: 0,
+        offset: 0,
+        utf8: true,
+        encrypted: false,
+        zipcrypto: false,
+        aes_strength: None,
+    }
+}
+
+fn press(pos: egui::Pos2, pressed: bool) -> egui::Event {
+    egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    }
+}
+
 #[test]
 fn shell_keeps_compact_and_normal_startup_sizes() {
     assert_eq!(shell_size(true), COMPACT_SIZE);
@@ -646,16 +693,9 @@ fn clipboard_notices_and_progress_read_in_each_language() {
 fn f2_starts_renaming_a_file_on_disk_too() {
     let room = crate::test_support::Room::new();
     std::fs::write(room.path("note.txt"), b"note").unwrap();
-    let ctx = egui::Context::default();
-    let mut shell = Shell::new(&ctx, crate::Startup::Browse(None));
-    shell.controller = crate::controller::AppController::new(crate::settings::Settings::default());
+    let mut shell = fresh_shell(&egui::Context::default());
     shell.controller.browse_disk(&room.path(""));
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    while shell.controller.state.busy || shell.controller.working() {
-        shell.controller.receive();
-        assert!(std::time::Instant::now() < end, "listing did not finish");
-        std::thread::sleep(std::time::Duration::from_millis(2));
-    }
+    wait_for_listing(&mut shell);
     let index = shell
         .controller
         .visible_rows()
@@ -682,16 +722,9 @@ fn f2_starts_renaming_a_file_on_disk_too() {
 fn f2_on_the_row_that_goes_up_renames_nothing() {
     let room = crate::test_support::Room::new();
     std::fs::create_dir(room.path("inner")).unwrap();
-    let ctx = egui::Context::default();
-    let mut shell = Shell::new(&ctx, crate::Startup::Browse(None));
-    shell.controller = crate::controller::AppController::new(crate::settings::Settings::default());
+    let mut shell = fresh_shell(&egui::Context::default());
     shell.controller.browse_disk(&room.path("inner"));
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    while shell.controller.state.busy || shell.controller.working() {
-        shell.controller.receive();
-        assert!(std::time::Instant::now() < end, "listing did not finish");
-        std::thread::sleep(std::time::Duration::from_millis(2));
-    }
+    wait_for_listing(&mut shell);
     let up = shell
         .controller
         .visible_rows()
@@ -728,33 +761,15 @@ fn properties_of_a_folder_wait_for_the_walk_to_give_a_size() {
 // entry of the archive, which is a different order inside any folder.
 #[test]
 fn a_ctrl_band_starts_from_the_rows_already_picked() {
-    let ctx = egui::Context::default();
-    let mut shell = Shell::new(&ctx, crate::Startup::Browse(None));
-    let mut c = crate::controller::AppController::new(crate::settings::Settings::default());
-    c.state.entries = ["dir/a.txt", "dir/b.txt", "dir/c.txt", "root.txt"]
-        .iter()
-        .map(|name| arca_core::Entry {
-            name: name.to_string(),
-            raw_name: name.as_bytes().to_vec(),
-            size: 1,
-            compressed_size: 1,
-            method: arca_core::Method::Store,
-            crc32: None,
-            is_dir: false,
-            mtime: None,
-            created: None,
-            accessed: None,
-            attributes: 0,
-            offset: 0,
-            utf8: true,
-            encrypted: false,
-            zipcrypto: false,
-            aes_strength: None,
-        })
+    let mut shell = fresh_shell(&egui::Context::default());
+    let state = &mut shell.controller.state;
+    state.entries = ["dir/a.txt", "dir/b.txt", "dir/c.txt", "root.txt"]
+        .map(String::from)
+        .into_iter()
+        .map(stored)
         .collect();
-    c.state.active_pane_mut().checked = vec![true, false, false, false];
-    c.state.active_pane_mut().directory = "dir/".into();
-    shell.controller = c;
+    state.active_pane_mut().checked = vec![true, false, false, false];
+    state.active_pane_mut().directory = "dir/".into();
     let rows = shell.controller.visible_rows();
     let base = shell.marquee_base(None, true);
     assert_eq!(base.len(), rows.len());
@@ -1218,101 +1233,76 @@ fn menus_and_the_table_of_keys_show_the_keys_a_command_has_now() {
     );
 }
 
+fn three_tabs(ctx: &egui::Context) -> Shell {
+    let mut shell = fresh_shell(ctx);
+    assert!(shell.controller.new_tab(None));
+    assert!(shell.controller.new_tab(None));
+    shell
+}
+
+fn tab_ids(shell: &Shell) -> Vec<u64> {
+    shell.controller.tab_labels().iter().map(|t| t.id).collect()
+}
+
+fn draw_tabs(ctx: &egui::Context, shell: &mut Shell, events: Vec<egui::Event>) {
+    let mut input = frame_of(800.0, 400.0);
+    input.events = events;
+    ctx.run_ui(input, |ui| {
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE)
+            .show(ui, |ui| shell.tab_strip(ui));
+    })
+    .textures_delta
+    .clear();
+}
+
 #[test]
 fn a_tab_flung_in_one_move_lands_where_it_was_carried() {
     let ctx = egui::Context::default();
-    let mut shell = Shell::new(&ctx, crate::Startup::Browse(None));
-    shell.controller = crate::controller::AppController::new(crate::settings::Settings::default());
-    assert!(shell.controller.new_tab(None));
-    assert!(shell.controller.new_tab(None));
-    let before: Vec<u64> = shell.controller.tab_labels().iter().map(|t| t.id).collect();
+    let mut shell = three_tabs(&ctx);
+    let before = tab_ids(&shell);
     assert_eq!(before.len(), 3);
     let width = super::tabs::tab_width(800.0 - 36.0, 3);
     let pressed = egui::pos2(2.0 * (width + 2.0) + width / 2.0, 10.0);
     let carried = egui::pos2(width / 2.0 + 2.0, 10.0);
-    let button = |pos, pressed| egui::Event::PointerButton {
-        pos,
-        button: egui::PointerButton::Primary,
-        pressed,
-        modifiers: egui::Modifiers::NONE,
-    };
     let frames = [
         vec![],
-        vec![egui::Event::PointerMoved(pressed), button(pressed, true)],
+        vec![egui::Event::PointerMoved(pressed), press(pressed, true)],
         vec![egui::Event::PointerMoved(carried)],
-        vec![button(carried, false)],
+        vec![press(carried, false)],
         vec![],
     ];
     for events in frames {
-        let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(800.0, 400.0),
-            )),
-            events,
-            ..Default::default()
-        };
-        ctx.run_ui(input, |ui| {
-            egui::CentralPanel::default()
-                .frame(egui::Frame::NONE)
-                .show(ui, |ui| shell.tab_strip(ui));
-        })
-        .textures_delta
-        .clear();
+        draw_tabs(&ctx, &mut shell, events);
     }
-    let after: Vec<u64> = shell.controller.tab_labels().iter().map(|t| t.id).collect();
-    assert_eq!(after, vec![before[2], before[0], before[1]]);
+    assert_eq!(tab_ids(&shell), vec![before[2], before[0], before[1]]);
 }
 
 #[test]
 fn closing_a_tab_in_the_middle_of_a_drag_leaves_the_others_in_order() {
     for closed in [2usize, 1] {
         let ctx = egui::Context::default();
-        let mut shell = Shell::new(&ctx, crate::Startup::Browse(None));
-        shell.controller =
-            crate::controller::AppController::new(crate::settings::Settings::default());
-        assert!(shell.controller.new_tab(None));
-        assert!(shell.controller.new_tab(None));
-        let before: Vec<u64> = shell.controller.tab_labels().iter().map(|t| t.id).collect();
+        let mut shell = three_tabs(&ctx);
+        let before = tab_ids(&shell);
         let width = super::tabs::tab_width(800.0 - 36.0, 3);
         let pressed = egui::pos2(2.0 * (width + 2.0) + width / 2.0, 10.0);
         let carried = egui::pos2(width / 2.0 + 2.0, 10.0);
         let further = egui::pos2(width / 2.0 + 1.0, 10.0);
-        let button = |pos, pressed| egui::Event::PointerButton {
-            pos,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: egui::Modifiers::NONE,
-        };
         let frames = [
             vec![],
-            vec![egui::Event::PointerMoved(pressed), button(pressed, true)],
+            vec![egui::Event::PointerMoved(pressed), press(pressed, true)],
             vec![egui::Event::PointerMoved(carried)],
             vec![egui::Event::PointerMoved(further)],
-            vec![button(further, false)],
+            vec![press(further, false)],
             vec![],
         ];
         for (step, events) in frames.into_iter().enumerate() {
             if step == 3 {
                 shell.close_tab(closed);
             }
-            let input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(800.0, 400.0),
-                )),
-                events,
-                ..Default::default()
-            };
-            ctx.run_ui(input, |ui| {
-                egui::CentralPanel::default()
-                    .frame(egui::Frame::NONE)
-                    .show(ui, |ui| shell.tab_strip(ui));
-            })
-            .textures_delta
-            .clear();
+            draw_tabs(&ctx, &mut shell, events);
         }
-        let after: Vec<u64> = shell.controller.tab_labels().iter().map(|t| t.id).collect();
+        let after = tab_ids(&shell);
         let expected = if closed == 2 {
             vec![before[0], before[1]]
         } else {
@@ -1327,21 +1317,11 @@ fn closing_a_tab_in_the_middle_of_a_drag_leaves_the_others_in_order() {
 fn closing_the_middle_tab_never_slides_the_next_one_under_the_new_tab_button() {
     for window in [800.0, 420.0] {
         let ctx = egui::Context::default();
-        let mut shell = Shell::new(&ctx, crate::Startup::Browse(None));
-        shell.controller =
-            crate::controller::AppController::new(crate::settings::Settings::default());
-        assert!(shell.controller.new_tab(None));
-        assert!(shell.controller.new_tab(None));
+        let mut shell = three_tabs(&ctx);
         let last = shell.controller.tab_labels()[2].id;
         let frame = |shell: &mut Shell, step: u32| {
-            let input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(window, 400.0),
-                )),
-                time: Some(f64::from(step) / 60.0),
-                ..Default::default()
-            };
+            let mut input = frame_of(window, 400.0);
+            input.time = Some(f64::from(step) / 60.0);
             let mut row = egui::Rect::NOTHING;
             ctx.run_ui(input, |ui| {
                 egui::CentralPanel::default()
@@ -1408,34 +1388,11 @@ fn the_edge_strips_scroll_faster_the_deeper_the_pointer_goes() {
 }
 
 fn long_archive_shell(ctx: &egui::Context) -> Shell {
-    let mut shell = Shell::new(ctx, crate::Startup::Browse(None));
-    let mut c = crate::controller::AppController::new(crate::settings::Settings::default());
-    c.state.archive = Some(std::path::PathBuf::from("long.zip"));
-    c.state.entries = (0..80)
-        .map(|n| {
-            let name = format!("file{n:02}.txt");
-            arca_core::Entry {
-                raw_name: name.as_bytes().to_vec(),
-                name,
-                size: 1,
-                compressed_size: 1,
-                method: arca_core::Method::Store,
-                crc32: None,
-                is_dir: false,
-                mtime: None,
-                created: None,
-                accessed: None,
-                attributes: 0,
-                offset: 0,
-                utf8: true,
-                encrypted: false,
-                zipcrypto: false,
-                aes_strength: None,
-            }
-        })
-        .collect();
-    c.state.active_pane_mut().checked = vec![false; 80];
-    shell.controller = c;
+    let mut shell = fresh_shell(ctx);
+    let state = &mut shell.controller.state;
+    state.archive = Some(std::path::PathBuf::from("long.zip"));
+    state.entries = (0..80).map(|n| stored(format!("file{n:02}.txt"))).collect();
+    state.active_pane_mut().checked = vec![false; 80];
     shell
 }
 
@@ -1449,23 +1406,17 @@ fn picked(shell: &Shell) -> usize {
 }
 
 fn sweep(shell: &mut Shell, ctx: &egui::Context, held: egui::Pos2, extra: &[egui::Event]) {
-    let button = |pos, pressed| egui::Event::PointerButton {
-        pos,
-        button: egui::PointerButton::Primary,
-        pressed,
-        modifiers: egui::Modifiers::NONE,
-    };
     let start = egui::pos2(6.0, 200.0);
     let mut frames = vec![
         vec![],
-        vec![egui::Event::PointerMoved(start), button(start, true)],
+        vec![egui::Event::PointerMoved(start), press(start, true)],
         vec![egui::Event::PointerMoved(egui::pos2(60.0, 204.0))],
         vec![egui::Event::PointerMoved(held)],
     ];
     for _ in 0..40 {
         frames.push(extra.to_vec());
     }
-    frames.push(vec![button(held, false)]);
+    frames.push(vec![press(held, false)]);
     for (step, events) in frames.into_iter().enumerate() {
         let mut input = frame_of(800.0, 300.0);
         input.events = events;
@@ -1552,15 +1503,9 @@ fn quick_double_clicks_in_a_row_each_open_something() {
     let spot = egui::pos2(50.0, 20.0);
     let run = |time: f64, events: Vec<egui::Event>| {
         let mut opened = false;
-        let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(200.0, 100.0),
-            )),
-            time: Some(time),
-            events,
-            ..Default::default()
-        };
+        let mut input = frame_of(200.0, 100.0);
+        input.time = Some(time);
+        input.events = events;
         ctx.run_ui(input, |ui| {
             let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(200.0, 40.0));
             let response = ui.allocate_rect(rect, egui::Sense::click());
@@ -1570,23 +1515,18 @@ fn quick_double_clicks_in_a_row_each_open_something() {
         .clear();
         opened
     };
-    let press = |pressed| egui::Event::PointerButton {
-        pos: spot,
-        button: egui::PointerButton::Primary,
-        pressed,
-        modifiers: egui::Modifiers::NONE,
-    };
+    let button = |pressed| press(spot, pressed);
     run(0.0, vec![egui::Event::PointerMoved(spot)]);
     let mut opened = Vec::new();
     let mut time = 1.0;
     for _ in 0..4 {
-        run(time, vec![press(true)]);
-        opened.push(run(time + 0.02, vec![press(false)]));
+        run(time, vec![button(true)]);
+        opened.push(run(time + 0.02, vec![button(false)]));
         time += 0.12;
     }
     assert_eq!(opened, [false, true, false, true]);
-    run(time + 1.0, vec![press(true)]);
-    assert!(!run(time + 1.02, vec![press(false)]));
-    run(time + 2.0, vec![press(true)]);
-    assert!(!run(time + 2.02, vec![press(false)]), "too slow to pair");
+    run(time + 1.0, vec![button(true)]);
+    assert!(!run(time + 1.02, vec![button(false)]));
+    run(time + 2.0, vec![button(true)]);
+    assert!(!run(time + 2.02, vec![button(false)]), "too slow to pair");
 }

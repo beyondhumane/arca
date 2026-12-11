@@ -112,8 +112,8 @@ impl Family {
                 "esac", "in", "function", "local", "return", "exit", "export", "set", "unset",
                 "readonly", "shift", "source", "alias", "echo", "printf", "read", "test", "true",
                 "false", "break", "continue", "trap", "eval", "exec", "declare", "typeset", "let",
-                "select", "time", "cd", "pwd", "with", "let", "inherit", "rec", "import",
-                "setlocal", "goto", "call", "param",
+                "select", "time", "cd", "pwd", "with", "inherit", "rec", "import", "setlocal",
+                "goto", "call", "param",
             ],
             Family::Rust => &[
                 "as",
@@ -426,7 +426,7 @@ fn is_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
-/// Splits one line into (text, tone) runs.
+/// Splits one line into (start, end, tone) runs, as byte offsets.
 fn tokens(line: &str, family: Family) -> Vec<(usize, usize, Tone)> {
     let bytes = line.as_bytes();
     let n = bytes.len();
@@ -455,23 +455,22 @@ fn tokens(line: &str, family: Family) -> Vec<(usize, usize, Tone)> {
             return out;
         }
     }
-    let rest = line;
     let comment_at = |i: usize| -> bool {
         family
             .line_comment()
             .iter()
-            .any(|marker| rest[i..].starts_with(marker))
+            .any(|marker| line[i..].starts_with(marker))
     };
     while i < n {
-        let c = rest[i..].chars().next().unwrap_or(' ');
+        let c = line[i..].chars().next().unwrap_or(' ');
         let len = c.len_utf8();
         // Comments to the end of the line.
-        if comment_at(i) && (family != Family::Shell || !rest[..i].ends_with('$')) {
+        if comment_at(i) && (family != Family::Shell || !line[..i].ends_with('$')) {
             push(&mut out, i, n, Tone::Comment);
             break;
         }
-        if family.block_comments() && rest[i..].starts_with("/*") {
-            let end = rest[i + 2..]
+        if family.block_comments() && line[i..].starts_with("/*") {
+            let end = line[i + 2..]
                 .find("*/")
                 .map(|at| i + 2 + at + 2)
                 .unwrap_or(n);
@@ -479,8 +478,8 @@ fn tokens(line: &str, family: Family) -> Vec<(usize, usize, Tone)> {
             i = end;
             continue;
         }
-        if family == Family::Markup && rest[i..].starts_with("<!--") {
-            let end = rest[i + 4..]
+        if family == Family::Markup && line[i..].starts_with("<!--") {
+            let end = line[i + 4..]
                 .find("-->")
                 .map(|at| i + 4 + at + 3)
                 .unwrap_or(n);
@@ -529,8 +528,8 @@ fn tokens(line: &str, family: Family) -> Vec<(usize, usize, Tone)> {
         // Shell and script variables.
         if c == '$' && matches!(family, Family::Shell | Family::Script | Family::Css) {
             let mut j = i + 1;
-            if rest[j..].starts_with('{') {
-                j = rest[j..].find('}').map(|at| j + at + 1).unwrap_or(n);
+            if line[j..].starts_with('{') {
+                j = line[j..].find('}').map(|at| j + at + 1).unwrap_or(n);
             } else {
                 while j < n && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_') {
                     j += 1;
@@ -546,7 +545,7 @@ fn tokens(line: &str, family: Family) -> Vec<(usize, usize, Tone)> {
         // Markup tags and CSS properties and data keys.
         if family == Family::Markup && c == '<' {
             let mut j = i + 1;
-            if rest[j..].starts_with('/') {
+            if line[j..].starts_with('/') {
                 j += 1;
             }
             while j < n
@@ -562,18 +561,18 @@ fn tokens(line: &str, family: Family) -> Vec<(usize, usize, Tone)> {
         if is_word_start(c) {
             let mut j = i + len;
             while j < n {
-                let d = rest[j..].chars().next().unwrap_or(' ');
+                let d = line[j..].chars().next().unwrap_or(' ');
                 if is_word(d) || (family == Family::Css && d == '-') {
                     j += d.len_utf8();
                 } else {
                     break;
                 }
             }
-            let word = &rest[i..j];
-            let after = rest[j..].trim_start();
+            let word = &line[i..j];
+            let after = line[j..].trim_start();
             let key_here = matches!(family, Family::Data | Family::Css)
                 && (after.starts_with(':') || after.starts_with('='))
-                && !rest[..i].contains(|d: char| !d.is_whitespace() && d != '-' && d != '"');
+                && !line[..i].contains(|d: char| !d.is_whitespace() && d != '-' && d != '"');
             let call_here =
                 (after.starts_with('(') && family != Family::Data && family != Family::Plain)
                     || (family == Family::Markup && after.starts_with('='));

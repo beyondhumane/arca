@@ -356,12 +356,10 @@ fn tree(
         );
         let row = |ui: &mut egui::Ui, event: &mut Option<TreeEvent>, rename: &mut RenameField| {
             if context.renaming.as_deref() == Some(id.as_str()) {
-                let response =
-                    ui.add(super::widgets::field(ui, rename.value).desired_width(f32::INFINITY));
-                super::widgets::named(&response, context.s.rename_word);
-                if *rename.focus {
+                let response = ui.add(field(ui, rename.value).desired_width(f32::INFINITY));
+                named(&response, context.s.rename_word);
+                if std::mem::take(rename.focus) {
                     response.request_focus();
-                    *rename.focus = false;
                 }
                 if response.lost_focus() {
                     let entered = ui.input(|i| i.key_pressed(egui::Key::Enter));
@@ -383,7 +381,7 @@ fn tree(
                 *event = Some(TreeEvent::Drop(payload.0.clone(), id.clone()));
             }
             response.context_menu(|ui| {
-                super::widgets::fitted(ui, |ui| {
+                fitted(ui, |ui| {
                     let mut first = true;
                     for action in RowAction::ALL {
                         if !action.offered(context.on_disk)

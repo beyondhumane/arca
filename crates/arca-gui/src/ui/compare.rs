@@ -136,19 +136,12 @@ impl Shell {
                 .color(hex(p.muted)),
         );
         let mut close = false;
-        ui.add_space(12.0);
-        ui.allocate_ui_with_layout(
-            egui::vec2(ui.available_width(), ui.spacing().interact_size.y + 8.0),
-            egui::Layout::right_to_left(egui::Align::Center),
-            |ui| {
-                if primary_button(ui, s.close_word, true).clicked() {
-                    close = true;
-                }
-                if secondary_button(ui, s.copy_word, !shown.is_empty()).clicked() {
-                    ui.ctx().copy_text(found.lines());
-                }
-            },
-        );
+        Self::footer_buttons(ui, |ui| {
+            close = primary_button(ui, s.close_word, true).clicked();
+            if secondary_button(ui, s.copy_word, !shown.is_empty()).clicked() {
+                ui.ctx().copy_text(found.lines());
+            }
+        });
         if let (Some(i), Some(found)) = (picked, self.controller.comparison_mut()) {
             found.filter = CompareFilter::ALL[i];
         }

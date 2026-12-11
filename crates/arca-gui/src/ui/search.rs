@@ -87,20 +87,14 @@ impl Search {
                 }
             })
             .ok();
-        let mut search = Self::new(index, Some(rx), scope);
-        search.stop = stop;
-        search
-    }
-
-    fn new(index: Vec<Hit>, rx: Option<Receiver<Vec<Hit>>>, scope: String) -> Self {
         Search {
             query: String::new(),
             pick: 0,
             focus: true,
             scope,
             index,
-            rx,
-            stop: Arc::new(AtomicBool::new(false)),
+            rx: Some(rx),
+            stop,
             shown: Vec::new(),
             filtered_for: (String::from("\u{0}"), 0),
             follow: false,
@@ -417,7 +411,7 @@ impl Shell {
                     );
                     let room = ui.available_width() - if busy { 30.0 } else { 0.0 };
                     let response = ui.add(
-                        super::widgets::field(ui, &mut search.query)
+                        field(ui, &mut search.query)
                             .id(egui::Id::new("arca-search-field"))
                             .lock_focus(true)
                             .frame(egui::Frame::NONE)
@@ -425,7 +419,7 @@ impl Shell {
                             .font(egui::TextStyle::Heading)
                             .desired_width(room.max(80.0)),
                     );
-                    super::widgets::named(&response, s.search_files);
+                    named(&response, s.search_files);
                     if search.focus || !response.has_focus() {
                         response.request_focus();
                         search.focus = false;
@@ -492,63 +486,60 @@ impl Shell {
                 for i in range {
                     let hit = &hits[i];
                     let size = egui::vec2(ui.available_width(), ROW);
-                    {
-                        let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-                        let rect = rect.shrink2(egui::vec2(6.0, 1.0));
-                        let on = i == pick;
-                        if on {
-                            ui.painter().rect_filled(rect, 6, alpha(p.selected, 1.0));
-                        } else if response.hovered() {
-                            ui.painter().rect_filled(rect, 6, alpha(p.focus, 0.08));
-                        }
-                        let glyph = if hit.is_dir { icon::FOLDER } else { icon::FILE };
-                        let painter = ui.painter();
-                        let left = rect.left() + 10.0;
-                        painter.text(
-                            egui::pos2(left, rect.center().y),
-                            egui::Align2::LEFT_CENTER,
-                            glyph,
-                            egui::FontId::proportional(16.0),
-                            hex(if hit.is_dir { p.focus } else { p.muted }),
+                    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+                    let rect = rect.shrink2(egui::vec2(6.0, 1.0));
+                    let on = i == pick;
+                    if on {
+                        ui.painter().rect_filled(rect, 6, alpha(p.selected, 1.0));
+                    } else if response.hovered() {
+                        ui.painter().rect_filled(rect, 6, alpha(p.focus, 0.08));
+                    }
+                    let glyph = if hit.is_dir { icon::FOLDER } else { icon::FILE };
+                    let painter = ui.painter();
+                    let left = rect.left() + 10.0;
+                    painter.text(
+                        egui::pos2(left, rect.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        glyph,
+                        egui::FontId::proportional(16.0),
+                        hex(if hit.is_dir { p.focus } else { p.muted }),
+                    );
+                    let name = painter.layout_no_wrap(
+                        hit.name.clone(),
+                        egui::TextStyle::Body.resolve(ui.style()),
+                        hex(p.text),
+                    );
+                    let name_at = egui::pos2(left + 26.0, rect.center().y - name.size().y / 2.0);
+                    painter.galley(name_at, name.clone(), hex(p.text));
+                    let room = rect.right() - 10.0 - (name_at.x + name.size().x + 12.0);
+                    if room > 40.0 {
+                        let parent = hit.parent();
+                        let shown = if parent.is_empty() {
+                            scope.clone()
+                        } else {
+                            parent
+                        };
+                        let where_at = painter.layout(
+                            shown,
+                            egui::TextStyle::Small.resolve(ui.style()),
+                            hex(p.muted),
+                            room,
                         );
-                        let name = painter.layout_no_wrap(
-                            hit.name.clone(),
-                            egui::TextStyle::Body.resolve(ui.style()),
-                            hex(p.text),
+                        painter.galley(
+                            egui::pos2(
+                                rect.right() - 10.0 - where_at.size().x.min(room),
+                                rect.center().y - where_at.size().y / 2.0,
+                            ),
+                            where_at,
+                            hex(p.muted),
                         );
-                        let name_at =
-                            egui::pos2(left + 26.0, rect.center().y - name.size().y / 2.0);
-                        painter.galley(name_at, name.clone(), hex(p.text));
-                        let room = rect.right() - 10.0 - (name_at.x + name.size().x + 12.0);
-                        if room > 40.0 {
-                            let parent = hit.parent();
-                            let shown = if parent.is_empty() {
-                                scope.clone()
-                            } else {
-                                parent
-                            };
-                            let where_at = painter.layout(
-                                shown,
-                                egui::TextStyle::Small.resolve(ui.style()),
-                                hex(p.muted),
-                                room,
-                            );
-                            painter.galley(
-                                egui::pos2(
-                                    rect.right() - 10.0 - where_at.size().x.min(room),
-                                    rect.center().y - where_at.size().y / 2.0,
-                                ),
-                                where_at,
-                                hex(p.muted),
-                            );
-                        }
-                        if response.clicked() {
-                            chosen = Some(if ui.input(|i| i.modifiers.alt) {
-                                Pick::Reveal(hit.clone())
-                            } else {
-                                Pick::Open(hit.clone())
-                            });
-                        }
+                    }
+                    if response.clicked() {
+                        chosen = Some(if ui.input(|i| i.modifiers.alt) {
+                            Pick::Reveal(hit.clone())
+                        } else {
+                            Pick::Open(hit.clone())
+                        });
                     }
                 }
                 ui.add_space(4.0);

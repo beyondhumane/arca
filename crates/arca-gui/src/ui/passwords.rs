@@ -1,6 +1,6 @@
 //! Settings > Passwords, and the rows the password box gains from it.
 
-use super::theme::{hex, palette_of};
+use super::theme::{hex, mono_font, palette_of};
 use super::widgets::*;
 use super::*;
 use crate::controller::VaultTask;
@@ -52,10 +52,38 @@ fn secret_field<'t>(
         .desired_width(f32::INFINITY)
 }
 
+fn eye(shown: bool, s: &'static Strings) -> (&'static str, &'static str) {
+    if shown {
+        (icon::EYE_SLASH, s.hide_word)
+    } else {
+        (icon::EYE, s.show_password_word)
+    }
+}
+
 impl PasswordsPage {
     fn clear_master(&mut self) {
         self.master = Zeroizing::default();
         self.again = Zeroizing::default();
+    }
+
+    fn master_fields(&mut self, ui: &mut egui::Ui, s: &Strings) {
+        let edit = secret_field(ui, &mut self.master, s.master_password, MASTER_FIELD);
+        let first = secret_edit(ui, edit);
+        named(&first, s.master_password);
+        let edit = secret_field(ui, &mut self.again, s.master_again, AGAIN_FIELD);
+        let second = secret_edit(ui, edit);
+        named(&second, s.master_again);
+    }
+
+    fn take_new_master(&mut self, s: &Strings) -> Option<Zeroizing<String>> {
+        if *self.master != *self.again {
+            self.message = Some((s.master_mismatch.to_string(), true));
+            return None;
+        }
+        let master = std::mem::take(&mut self.master);
+        self.clear_master();
+        self.message = None;
+        Some(master)
     }
 
     fn follow_lock(&mut self, unlocked: bool) {
@@ -73,19 +101,6 @@ impl PasswordsPage {
             self.draft = None;
         }
     }
-
-    fn said(&mut self, result: Result<(), String>, done: Option<&str>) -> bool {
-        match result {
-            Ok(()) => {
-                self.message = done.map(|text| (text.to_string(), false));
-                true
-            }
-            Err(error) => {
-                self.message = Some((error, true));
-                false
-            }
-        }
-    }
 }
 
 impl Shell {
@@ -96,7 +111,7 @@ impl Shell {
             if task == (VaultTask::Unlock { from_box: true }) {
                 self.passwords.prompt_error = said.err();
             } else {
-                self.passwords.said(said, None);
+                self.passwords.message = said.err().map(|error| (error, true));
             }
         }
         let unlocked = self.controller.state.saved.keyring.unlocked();
@@ -160,24 +175,13 @@ impl Shell {
 
     fn vault_new(&mut self, ui: &mut egui::Ui) {
         let s = self.controller.s();
-        let page = &mut self.passwords;
-        let edit = secret_field(ui, &mut page.master, s.master_password, MASTER_FIELD);
-        let first = secret_edit(ui, edit);
-        named(&first, s.master_password);
-        let edit = secret_field(ui, &mut page.again, s.master_again, AGAIN_FIELD);
-        let second = secret_edit(ui, edit);
-        named(&second, s.master_again);
+        self.passwords.master_fields(ui, s);
         ui.add_space(6.0);
-        let ready = !page.master.is_empty();
+        let ready = !self.passwords.master.is_empty();
         if primary_button(ui, s.master_set, ready).clicked() {
-            if *page.master != *page.again {
-                page.message = Some((s.master_mismatch.to_string(), true));
-                return;
+            if let Some(master) = self.passwords.take_new_master(s) {
+                self.controller.create_vault(master);
             }
-            let master = std::mem::take(&mut page.master);
-            page.clear_master();
-            self.passwords.message = None;
-            self.controller.create_vault(master);
         }
     }
 
@@ -202,7 +206,7 @@ impl Shell {
             muted(ui, s.vault_set_aside_hint);
             ui.label(s.vault_set_aside_confirm);
             ui.horizontal(|ui| {
-                aside = danger_button(ui, s.vault_set_aside.trim_end_matches('…')).clicked();
+                aside = danger_button(ui, s.vault_set_aside.trim_end_matches('\u{2026}')).clicked();
                 if secondary_button(ui, s.cancel, true).clicked() {
                     page.setting_aside = false;
                 }
@@ -250,12 +254,7 @@ impl Shell {
         }
         ui.add_space(6.0);
         let page = &mut self.passwords;
-        let edit = secret_field(ui, &mut page.master, s.master_password, MASTER_FIELD);
-        let first = secret_edit(ui, edit);
-        named(&first, s.master_password);
-        let edit = secret_field(ui, &mut page.again, s.master_again, AGAIN_FIELD);
-        let second = secret_edit(ui, edit);
-        named(&second, s.master_again);
+        page.master_fields(ui, s);
         let mut save = false;
         ui.horizontal(|ui| {
             save = primary_button(ui, s.save_word, !page.master.is_empty()).clicked();
@@ -265,16 +264,11 @@ impl Shell {
             }
         });
         if save {
-            if *page.master != *page.again {
-                page.message = Some((s.master_mismatch.to_string(), true));
-                return;
+            if let Some(master) = page.take_new_master(s) {
+                page.changing = false;
+                self.controller
+                    .vault_do(move |keyring| keyring.change_master(&master));
             }
-            let master = std::mem::take(&mut page.master);
-            page.clear_master();
-            page.changing = false;
-            self.passwords.message = None;
-            self.controller
-                .vault_do(move |keyring| keyring.change_master(&master));
         }
     }
 
@@ -320,11 +314,7 @@ impl Shell {
                         edit = Some(i);
                     }
                 }
-                let (glyph, tip) = if shown {
-                    (icon::EYE_SLASH, s.hide_word)
-                } else {
-                    (icon::EYE, s.show_password_word)
-                };
+                let (glyph, tip) = eye(shown, s);
                 if icon_button(ui, glyph, tip, true).clicked() {
                     toggle = Some(i);
                 }
@@ -332,7 +322,7 @@ impl Shell {
                     ui.add(
                         egui::Label::new(
                             RichText::new(entry.password.as_str())
-                                .font(super::theme::mono_font(ui.style(), 0.0))
+                                .font(mono_font(ui.style(), 0.0))
                                 .color(hex(p.text)),
                         )
                         .selectable(false),
@@ -384,11 +374,7 @@ impl Shell {
             muted(ui, s.entry_mask_hint);
             ui.add_space(4.0);
             ui.horizontal(|ui| {
-                let (glyph, tip) = if draft.show {
-                    (icon::EYE_SLASH, s.hide_word)
-                } else {
-                    (icon::EYE, s.show_password_word)
-                };
+                let (glyph, tip) = eye(draft.show, s);
                 if icon_button(ui, glyph, tip, true).clicked() {
                     draft.show = !draft.show;
                 }
@@ -525,6 +511,7 @@ impl Shell {
 
 #[cfg(test)]
 mod tests {
+    use super::super::tests::fresh_shell;
     use super::*;
     use crate::vault::Keyring;
 
@@ -540,9 +527,7 @@ mod tests {
     fn the_page_draws_in_every_state_of_the_vault() {
         let room = crate::test_support::Room::new();
         let ctx = egui::Context::default();
-        let mut shell = Shell::new(&ctx, crate::Startup::Browse(None));
-        shell.controller =
-            crate::controller::AppController::new(crate::settings::Settings::default());
+        let mut shell = fresh_shell(&ctx);
         let keyring = &mut shell.controller.state.saved.keyring;
         *keyring = Keyring::cheap(room.path("passwords.vault"));
         keyring
@@ -573,9 +558,7 @@ mod tests {
     #[test]
     fn editing_one_of_two_alike_saved_passwords_changes_that_one() {
         let ctx = egui::Context::default();
-        let mut shell = Shell::new(&ctx, crate::Startup::Browse(None));
-        shell.controller =
-            crate::controller::AppController::new(crate::settings::Settings::default());
+        let mut shell = fresh_shell(&ctx);
         for label in ["first", "second"] {
             shell
                 .controller
@@ -663,9 +646,7 @@ mod tests {
     }
 
     fn shell_with_vault(room: &crate::test_support::Room, frames: &Frames) -> Shell {
-        let mut shell = Shell::new(&frames.ctx, crate::Startup::Browse(None));
-        shell.controller =
-            crate::controller::AppController::new(crate::settings::Settings::default());
+        let mut shell = fresh_shell(&frames.ctx);
         shell.controller.state.saved.keyring = Keyring::cheap(room.path("passwords.vault"));
         shell
             .controller
@@ -758,9 +739,7 @@ mod tests {
     #[test]
     fn the_archive_password_box_forgets_what_was_typed_in_it() {
         let mut frames = Frames::new();
-        let mut shell = Shell::new(&frames.ctx, crate::Startup::Browse(None));
-        shell.controller =
-            crate::controller::AppController::new(crate::settings::Settings::default());
+        let mut shell = fresh_shell(&frames.ctx);
         shell.controller.state.waiting_on_password = Some(Pending::OpenArchive);
         let field = super::super::dialogs::ARCHIVE_PASSWORD_FIELD;
         frames.focus(field);
