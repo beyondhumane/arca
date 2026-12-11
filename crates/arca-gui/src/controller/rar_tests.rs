@@ -1,3 +1,4 @@
+use super::jobs_tests::{refuses_every_edit, settle, settle_within};
 use super::*;
 use crate::i18n::Lang;
 use std::time::Duration;
@@ -6,19 +7,6 @@ fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../arca-rar/tests/fixtures")
         .join(name)
-}
-
-fn settle(controller: &mut AppController) {
-    settle_within(controller, Duration::from_secs(10));
-}
-
-fn settle_within(controller: &mut AppController, wait: Duration) {
-    let limit = Instant::now() + wait;
-    while controller.state.busy || controller.working() {
-        controller.receive();
-        assert!(Instant::now() < limit, "listing worker did not complete");
-        std::thread::sleep(Duration::from_millis(1));
-    }
 }
 
 #[test]
@@ -189,50 +177,7 @@ fn standalone_rar_test_prompts_from_the_worker() {
 #[test]
 fn rar_mutation_jobs_are_rejected_before_touching_the_archive() {
     let archive = fixture("plain.rar");
-    let before = fs::read(&archive).unwrap();
-    let jobs = vec![
-        Job::Password {
-            archive: archive.clone(),
-            current: None,
-            new: Some("no".into()),
-        },
-        Job::Delete {
-            archive: archive.clone(),
-            names: vec!["first.txt".into()],
-            password: None,
-        },
-        Job::Rename {
-            archive: archive.clone(),
-            from: "first.txt".into(),
-            to: "new.txt".into(),
-            folder: false,
-            password: None,
-        },
-        Job::Move {
-            archive: archive.clone(),
-            moves: vec![("first.txt".into(), "folder/new.txt".into())],
-            password: None,
-        },
-        Job::NewFolder {
-            archive: archive.clone(),
-            name: "new/".into(),
-            password: None,
-        },
-        Job::Add {
-            archive: archive.clone(),
-            inputs: vec![],
-            dir: String::new(),
-            codec: Codec::Store,
-            level: Level::STORE,
-            password: None,
-        },
-    ];
-    for job in jobs {
-        let result = run_job_blocking(job, strings(Lang::En), &|_, _, _| true, &|_| Answer::Cancel);
-        let error = result.unwrap_err();
-        assert!(error.contains("not modified"), "{error}");
-        assert_eq!(fs::read(&archive).unwrap(), before);
-    }
+    refuses_every_edit(&archive, "first.txt", &["not modified"]);
     let mut controller = AppController::new(Settings::default());
     controller.state.format = Format::Rar;
     controller.prepare_compress(Vec::new());

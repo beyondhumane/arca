@@ -74,6 +74,19 @@ struct PreviewRequest {
     clock: Arc<AtomicU64>,
 }
 
+impl PreviewRequest {
+    fn current(&self) -> bool {
+        self.clock.load(Ordering::Relaxed) == self.generation
+    }
+
+    fn check(&self, entries: &[Entry]) -> arca_core::Result<()> {
+        let entry = entries
+            .get(self.index)
+            .ok_or_else(|| Error::Format("entry missing".into()))?;
+        verify_entry(entry, &self.entry)
+    }
+}
+
 struct PreviewResult {
     generation: u64,
     verified_password: Option<String>,
@@ -266,7 +279,7 @@ fn build_preview(
     request: &PreviewRequest,
     bytes: Vec<u8>,
 ) -> Result<PreviewContent, PreviewStatus> {
-    if request.clock.load(Ordering::Relaxed) != request.generation {
+    if !request.current() {
         return Err(PreviewStatus::Hidden);
     }
     let name = request
@@ -355,7 +368,7 @@ struct BoundedBytes<'a> {
 
 impl Write for BoundedBytes<'_> {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        if self.request.clock.load(Ordering::Relaxed) != self.request.generation {
+        if !self.request.current() {
             return Err(std::io::Error::other("preview cancelled"));
         }
         if bytes.len() > VIEW_LIMIT as usize - self.bytes.len() {
@@ -377,7 +390,7 @@ struct CancellableRead<'a, R> {
 
 impl<R: Read> Read for CancellableRead<'_, R> {
     fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
-        if self.request.clock.load(Ordering::Relaxed) != self.request.generation {
+        if !self.request.current() {
             return Err(std::io::Error::other("preview cancelled"));
         }
         self.inner.read(out)
@@ -411,28 +424,31 @@ fn read_bounded(request: &PreviewRequest) -> arca_core::Result<Vec<u8>> {
         request,
         exceeded: false,
     };
-    if request.on_disk {
-        let mut file = fs::File::open(&request.archive)?;
-        let result = std::io::copy(&mut file, &mut out).map(|_| ());
-        if out.exceeded {
-            return Err(Error::Limit("preview byte limit exceeded".into()));
-        }
-        result?;
-        return Ok(out.bytes);
+    let result = if request.on_disk {
+        fs::File::open(&request.archive)
+            .and_then(|mut file| std::io::copy(&mut file, &mut out))
+            .map(|_| ())
+            .map_err(Error::from)
+    } else {
+        read_listed(request, &mut out)
+    };
+    if out.exceeded {
+        return Err(Error::Limit("preview byte limit exceeded".into()));
     }
+    result?;
+    Ok(out.bytes)
+}
+
+fn read_listed(request: &PreviewRequest, out: &mut BoundedBytes<'_>) -> arca_core::Result<()> {
     let format =
         detect(&request.archive).ok_or_else(|| Error::Unsupported("unknown format".into()))?;
-    let result = match format.container() {
+    match format.container() {
         Container::Zip => {
             let mut archive =
                 arca_zip::ZipArchive::open(arca_core::volumes::open(&request.archive)?)?;
-            let entry = archive
-                .entries()
-                .get(request.index)
-                .ok_or_else(|| Error::Format("entry missing".into()))?;
-            verify_entry(entry, &request.entry)?;
+            request.check(archive.entries())?;
             archive
-                .extract_to_with(request.index, &mut out, request.password.as_deref())
+                .extract_to_with(request.index, out, request.password.as_deref())
                 .map(|_| ())
         }
         Container::Gz | Container::Xz | Container::Bz2 | Container::Zst => {
@@ -443,7 +459,7 @@ fn read_bounded(request: &PreviewRequest) -> arca_core::Result<Vec<u8>> {
                 inner: arca_stream::open(&request.archive, format)?,
                 request,
             };
-            std::io::copy(&mut source, &mut out)
+            std::io::copy(&mut source, out)
                 .map(|_| ())
                 .map_err(Error::from)
         }
@@ -463,7 +479,7 @@ fn read_bounded(request: &PreviewRequest) -> arca_core::Result<Vec<u8>> {
                     .ok_or_else(|| Error::Format("entry missing".into()))?;
                 if index == request.index {
                     verify_entry(&entry.entry, &request.entry)?;
-                    break archive.copy_data(&entry, &mut out).map(|_| ());
+                    break archive.copy_data(&entry, out).map(|_| ());
                 }
                 archive.skip_data(&entry)?;
                 index += 1;
@@ -474,79 +490,49 @@ fn read_bounded(request: &PreviewRequest) -> arca_core::Result<Vec<u8>> {
                 arca_core::volumes::open(&request.archive)?,
                 request.password.as_deref(),
             )?;
-            let entry = archive
-                .entries()
-                .get(request.index)
-                .ok_or_else(|| Error::Format("entry missing".into()))?;
-            verify_entry(entry, &request.entry)?;
-            let bytes = archive.read_entry(request.index, VIEW_LIMIT, &mut |_| {
-                request.clock.load(Ordering::Relaxed) == request.generation
-            })?;
+            request.check(archive.entries())?;
+            let bytes =
+                archive.read_entry(request.index, VIEW_LIMIT, &mut |_| request.current())?;
             out.write_all(&bytes).map_err(Error::from)
         }
         Container::Rar => {
             let archive = arca_rar::RarArchive::open_with_progress(
                 &request.archive,
                 request.password.as_deref(),
-                &|_, _, _| request.clock.load(Ordering::Relaxed) == request.generation,
+                &|_, _, _| request.current(),
             )?;
-            let entry = archive
-                .entries()
-                .get(request.index)
-                .ok_or_else(|| Error::Format("entry missing".into()))?;
-            verify_entry(entry, &request.entry)?;
+            request.check(archive.entries())?;
             let bytes = archive.read_entry(request.index, request.password.as_deref())?;
             out.write_all(&bytes).map_err(Error::from)
         }
         Container::Iso => {
             let archive =
                 arca_iso::IsoArchive::open_with_progress(&request.archive, &|_, _, _| {
-                    request.clock.load(Ordering::Relaxed) == request.generation
+                    request.current()
                 })?;
-            let entry = archive
-                .entries()
-                .get(request.index)
-                .ok_or_else(|| Error::Format("entry missing".into()))?;
-            verify_entry(entry, &request.entry)?;
+            request.check(archive.entries())?;
             let bytes = archive.read_entry(request.index)?;
             out.write_all(&bytes).map_err(Error::from)
         }
         Container::Extra => {
-            let current = |_: usize, _: usize, _: &str| {
-                request.clock.load(Ordering::Relaxed) == request.generation
-            };
+            let current = |_: usize, _: usize, _: &str| request.current();
             let archive =
                 arca_extra::ExtraArchive::open_with_progress(&request.archive, format, &current)?;
-            let entry = archive
-                .entries()
-                .get(request.index)
-                .ok_or_else(|| Error::Format("entry missing".into()))?;
-            verify_entry(entry, &request.entry)?;
+            request.check(archive.entries())?;
             archive
-                .read_entry_to(request.index, &mut out, &current)
+                .read_entry_to(request.index, out, &current)
                 .map(|_| ())
         }
         Container::Disk => {
-            let current = |_: usize, _: usize, _: &str| {
-                request.clock.load(Ordering::Relaxed) == request.generation
-            };
+            let current = |_: usize, _: usize, _: &str| request.current();
             let archive =
                 arca_disk::DiskArchive::open_with_progress(&request.archive, format, &current)?;
-            let entry = archive
-                .entries()
-                .get(request.index)
-                .ok_or_else(|| Error::Format("entry missing".into()))?;
-            verify_entry(entry, &request.entry)?;
+            request.check(archive.entries())?;
             archive
-                .read_entry_to(request.index, &mut out, &current)
+                .read_entry_to(request.index, out, &current)
                 .map(|_| ())
         }
-    };
-    if out.exceeded {
-        return Err(Error::Limit("preview byte limit exceeded".into()));
     }
-    result?;
-    Ok(out.bytes)
 }
 
 #[cfg(test)]
@@ -998,43 +984,7 @@ mod tests {
             let mut c = AppController::new(Settings::default());
             c.state.preview.status = PreviewStatus::Empty;
             let archive = PathBuf::from(name);
-            for job in [
-                Job::Password {
-                    archive: archive.clone(),
-                    current: None,
-                    new: None,
-                },
-                Job::Delete {
-                    archive: archive.clone(),
-                    names: vec![],
-                    password: None,
-                },
-                Job::Rename {
-                    archive: archive.clone(),
-                    from: "a".into(),
-                    to: "b".into(),
-                    folder: false,
-                    password: None,
-                },
-                Job::Move {
-                    archive: archive.clone(),
-                    moves: vec![],
-                    password: None,
-                },
-                Job::NewFolder {
-                    archive: archive.clone(),
-                    name: "new/".into(),
-                    password: None,
-                },
-                Job::Add {
-                    archive: archive.clone(),
-                    inputs: vec![],
-                    dir: String::new(),
-                    codec: Codec::Store,
-                    level: Level::STORE,
-                    password: None,
-                },
-            ] {
+            for job in crate::controller::jobs_tests::every_edit(&archive, "a") {
                 c.run_job(job);
                 assert!(c.state.error);
                 assert!(!c.state.busy);

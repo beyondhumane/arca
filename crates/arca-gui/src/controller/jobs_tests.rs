@@ -4,14 +4,82 @@ use crate::test_support::Room;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::Duration;
 
-fn settle(app: &mut AppController) {
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while app.state.busy || app.working() {
-        assert!(Instant::now() < deadline, "tasks did not finish");
-        app.receive();
-        std::thread::sleep(Duration::from_millis(5));
+pub(super) fn settle(app: &mut AppController) {
+    settle_within(app, Duration::from_secs(60));
+}
+
+/// Runs the window's loop until no listing, task, vault change or preview is
+/// under way, and fails if that takes longer than `wait`.
+pub(super) fn settle_within(app: &mut AppController, wait: Duration) {
+    let deadline = Instant::now() + wait;
+    while app.state.busy
+        || app.working()
+        || app.vault_busy()
+        || app.state.preview.status == PreviewStatus::Loading
+    {
+        assert!(!app.receive());
+        assert!(Instant::now() < deadline, "the window did not settle");
+        std::thread::sleep(Duration::from_millis(2));
     }
-    app.receive();
+}
+
+/// Every change that rewrites an archive in place, aimed at `name` in it.
+pub(super) fn every_edit(archive: &Path, name: &str) -> [Job; 6] {
+    let archive = archive.to_path_buf();
+    [
+        Job::Password {
+            archive: archive.clone(),
+            current: None,
+            new: Some("no".into()),
+        },
+        Job::Delete {
+            archive: archive.clone(),
+            names: vec![name.into()],
+            password: None,
+        },
+        Job::Rename {
+            archive: archive.clone(),
+            from: name.into(),
+            to: format!("new-{name}"),
+            folder: false,
+            password: None,
+        },
+        Job::Move {
+            archive: archive.clone(),
+            moves: vec![(name.into(), format!("folder/{name}"))],
+            password: None,
+        },
+        Job::NewFolder {
+            archive: archive.clone(),
+            name: "new/".into(),
+            password: None,
+        },
+        Job::Add {
+            archive,
+            inputs: vec![],
+            dir: String::new(),
+            codec: Codec::Store,
+            level: Level::STORE,
+            password: None,
+        },
+    ]
+}
+
+/// Runs every edit of `archive` and checks each one fails with all of
+/// `words` in its error, leaving the file as it was.
+pub(super) fn refuses_every_edit(archive: &Path, name: &str, words: &[&str]) {
+    let before = fs::read(archive).unwrap();
+    for job in every_edit(archive, name) {
+        let result = run_job_blocking(
+            job,
+            strings(crate::i18n::Lang::En),
+            &|_, _, _| true,
+            &|_| Answer::Cancel,
+        );
+        let error = result.unwrap_err();
+        assert!(words.iter().all(|word| error.contains(word)), "{error}");
+        assert_eq!(fs::read(archive).unwrap(), before);
+    }
 }
 
 fn settle_until(app: &mut AppController, mut ready: impl FnMut(&AppController) -> bool) {
