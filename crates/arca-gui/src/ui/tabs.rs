@@ -292,13 +292,6 @@ fn tab(
         );
     }
     painter.rect_filled(rect, corner, fill);
-    if front {
-        painter.hline(
-            rect.x_range().shrink(6.0),
-            rect.top() + 1.0,
-            egui::Stroke::new(2.0, hex(p.focus)),
-        );
-    }
 
     let close_size = 20.0;
     let close_rect = egui::Rect::from_center_size(
@@ -315,13 +308,24 @@ fn tab(
     } else {
         hex(p.muted)
     };
-    painter.text(
-        egui::pos2(rect.left() + 10.0, rect.center().y),
-        egui::Align2::LEFT_CENTER,
-        glyph,
-        theme::icon_font(15.0),
-        hex(p.focus),
-    );
+    match super::icons::system_icon(ui.ctx(), &label.name, !label.archive, 16.0) {
+        Some(texture) => super::icons::paint(
+            &painter,
+            &texture,
+            egui::pos2(rect.left() + 18.0, rect.center().y),
+            16.0,
+            false,
+        ),
+        None => {
+            painter.text(
+                egui::pos2(rect.left() + 10.0, rect.center().y),
+                egui::Align2::LEFT_CENTER,
+                glyph,
+                theme::icon_font(15.0),
+                hex(p.focus),
+            );
+        }
+    }
     let text_left = rect.left() + 32.0;
     let text_room = (close_rect.left() - 4.0 - text_left).max(0.0);
     let galley = one_line(
