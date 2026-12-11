@@ -69,14 +69,17 @@ pub(crate) fn shortcut_rows(map: &Keymap, s: &'static Strings) -> [Vec<ShortcutR
             (keys, command.label(s))
         })
         .collect();
-    let fixed = fixed_rows(s)
+    [commands, fixed_key_rows(s)]
+}
+
+fn fixed_key_rows(s: &'static Strings) -> Vec<ShortcutRow> {
+    fixed_rows(s)
         .into_iter()
         .map(|(keys, what)| {
             let keys = keys.iter().map(|key| shortcut_label(key, s)).collect();
             (keys, what)
         })
-        .collect();
-    [commands, fixed]
+        .collect()
 }
 
 pub(crate) fn keystroke(spec: &str, mac: bool, s: &'static Strings) -> String {
@@ -127,23 +130,25 @@ pub(crate) fn shortcut_label(spec: &str, s: &'static Strings) -> String {
 fn shortcuts_table(ui: &mut egui::Ui, map: &Keymap, s: &'static Strings) {
     ui.columns(2, |columns| {
         for (column, rows) in columns.iter_mut().zip(shortcut_rows(map, s)) {
-            egui::Grid::new(ui_id(column, "keys"))
+            egui::Grid::new(column.id().with("keys"))
                 .num_columns(2)
                 .min_col_width(120.0)
                 .spacing([12.0, 6.0])
-                .show(column, |ui| {
-                    for (keys, what) in rows {
-                        ui.horizontal(|ui| {
-                            for key in keys {
-                                kbd(ui, &key);
-                            }
-                        });
-                        ui.label(what);
-                        ui.end_row();
-                    }
-                });
+                .show(column, |ui| key_rows(ui, rows));
         }
     });
+}
+
+fn key_rows(ui: &mut egui::Ui, rows: Vec<ShortcutRow>) {
+    for (keys, what) in rows {
+        ui.horizontal(|ui| {
+            for key in keys {
+                kbd(ui, &key);
+            }
+        });
+        ui.label(what);
+        ui.end_row();
+    }
 }
 
 pub(crate) fn section_words(section: SettingsSection, s: &'static Strings) -> Vec<&'static str> {
@@ -173,10 +178,6 @@ pub(crate) fn section_words(section: SettingsSection, s: &'static Strings) -> Ve
         SettingsSection::Keybindings => vec![s.shortcuts_title, s.keys_change, s.keys_reset_all],
         SettingsSection::About => Vec::new(),
     }
-}
-
-fn ui_id(ui: &egui::Ui, salt: &str) -> egui::Id {
-    ui.id().with(salt)
 }
 
 impl Shell {
@@ -304,12 +305,12 @@ impl Shell {
         ui.label(RichText::new(hint).color(hex(if warn { p.danger } else { p.muted })));
         ui.add_space(8.0);
         let mut value = self.controller.state.password_input.clone();
-        let edit = super::widgets::field(ui, &mut value)
+        let edit = field(ui, &mut value)
             .id(egui::Id::new(ARCHIVE_PASSWORD_FIELD))
             .password(true)
             .desired_width(f32::INFINITY);
-        let field = super::widgets::secret_edit(ui, edit);
-        super::widgets::named(&field, hint);
+        let field = secret_edit(ui, edit);
+        named(&field, hint);
         // Read before the focus is handed back below: once the field has it
         // again, egui no longer counts it as lost and Enter would do nothing.
         let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
@@ -362,10 +363,7 @@ impl Shell {
         let path = path.to_string();
         let from = self.controller.conflict_from().map(str::to_string);
         let dest = std::path::Path::new(&path);
-        let leaf = dest
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_else(|| path.clone());
+        let leaf = leaf_name(dest);
         if self
             .conflict_name
             .as_ref()
@@ -381,7 +379,7 @@ impl Shell {
             ui.label(RichText::new(title).strong().color(hex(p.muted)));
             ui.add_space(4.0);
             let Some(path) = path else {
-                ui.label(RichText::new(s.in_archive_word).color(hex(p.muted)));
+                muted(ui, s.in_archive_word);
                 return;
             };
             let file = std::path::Path::new(path);
@@ -389,11 +387,7 @@ impl Shell {
             let is_dir = meta.as_ref().is_some_and(|m| m.is_dir());
             let glyph = if is_dir { icon::FOLDER } else { icon::FILE };
             ui.horizontal(|ui| {
-                ui.label(
-                    super::theme::icon_text(glyph)
-                        .size(28.0)
-                        .color(hex(p.focus)),
-                );
+                ui.label(theme::icon_text(glyph).size(28.0).color(hex(p.focus)));
                 ui.vertical(|ui| {
                     ui.add(
                         egui::Label::new(
@@ -430,7 +424,7 @@ impl Shell {
             ui.label(s.new_name);
             if let Some((_, name)) = self.conflict_name.as_mut() {
                 let wide = field(ui, name).desired_width(f32::INFINITY);
-                super::widgets::named(&ui.add(wide), s.new_name);
+                named(&ui.add(wide), s.new_name);
             }
         });
         ui.add_space(6.0);
@@ -490,7 +484,7 @@ impl Shell {
         ui.horizontal(|ui| {
             let (badge, _) = ui.allocate_exact_size(egui::vec2(44.0, 44.0), egui::Sense::hover());
             ui.painter()
-                .rect_filled(badge, 8, super::theme::alpha(p.focus, 0.16));
+                .rect_filled(badge, 8, theme::alpha(p.focus, 0.16));
             ui.painter().text(
                 badge.center(),
                 egui::Align2::CENTER_CENTER,
@@ -499,7 +493,7 @@ impl Shell {
                 } else {
                     icon::FILE
                 },
-                super::theme::icon_font(24.0),
+                theme::icon_font(24.0),
                 hex(p.link),
             );
             ui.add_space(6.0);
@@ -524,11 +518,7 @@ impl Shell {
                     } else {
                         s.file_word
                     };
-                    ui.label(
-                        RichText::new(kind)
-                            .size(text_size(ui.style(), -1.0))
-                            .color(hex(p.muted)),
-                    );
+                    small_muted(ui, kind);
                 });
             });
         });
@@ -580,18 +570,18 @@ impl Shell {
         }
         rows.push((s.hidden_word, yes_no(props.hidden).to_string()));
         rows.push((s.pinned_word, yes_no(props.pinned).to_string()));
+        let caps = |ui: &egui::Ui, text: &str| {
+            RichText::new(text.to_uppercase())
+                .size(text_size(ui.style(), -2.5))
+                .strong()
+                .extra_letter_spacing(0.8)
+                .color(hex(p.muted))
+        };
         for (label, value) in rows {
             ui.horizontal(|ui| {
                 ui.add_sized(
                     egui::vec2(110.0, 20.0),
-                    egui::Label::new(
-                        RichText::new(label.to_uppercase())
-                            .size(text_size(ui.style(), -2.5))
-                            .strong()
-                            .extra_letter_spacing(0.8)
-                            .color(hex(p.muted)),
-                    )
-                    .halign(egui::Align::LEFT),
+                    egui::Label::new(caps(ui, label)).halign(egui::Align::LEFT),
                 );
                 ui.add(egui::Label::new(value).wrap());
             });
@@ -600,13 +590,7 @@ impl Shell {
         if let Some(mode) = props.mode {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(s.permissions_word.to_uppercase())
-                        .size(text_size(ui.style(), -2.5))
-                        .strong()
-                        .extra_letter_spacing(0.8)
-                        .color(hex(p.muted)),
-                );
+                ui.label(caps(ui, s.permissions_word));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(
                         RichText::new(format!("{}   {mode:03o}", rwx(mode)))
@@ -627,11 +611,7 @@ impl Shell {
                         egui::vec2(80.0, 24.0),
                         egui::Label::new(who).halign(egui::Align::LEFT),
                     );
-                    ui.label(
-                        RichText::new(name)
-                            .size(text_size(ui.style(), -1.0))
-                            .color(hex(p.muted)),
-                    );
+                    small_muted(ui, name);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         for (bit, letter) in [(1u32, "x"), (2, "w"), (4, "r")] {
                             let on = (mode >> shift) & bit != 0;
@@ -686,7 +666,6 @@ impl Shell {
 
     fn delete_dialog(&mut self, ui: &mut egui::Ui) {
         let s = self.controller.s();
-        let p = palette_of(ui.ctx());
         let names = self
             .controller
             .state
@@ -699,7 +678,7 @@ impl Shell {
             .max_height(160.0)
             .show(ui, |ui| {
                 for name in names.iter().take(50) {
-                    ui.label(RichText::new(name).color(hex(p.muted)));
+                    muted(ui, name);
                 }
             });
         let mut choice = None;
@@ -727,11 +706,7 @@ impl Shell {
             .confirm_drop
             .iter()
             .flatten()
-            .map(|path| {
-                path.file_name()
-                    .map(|name| name.to_string_lossy().to_string())
-                    .unwrap_or_else(|| path.display().to_string())
-            })
+            .map(|path| leaf_name(path))
             .collect();
         heading(ui, s.drop_title);
         ui.label(
@@ -844,7 +819,7 @@ impl Shell {
         let total: u64 = sizes.iter().flatten().sum();
         ui.horizontal(|ui| {
             ui.label(
-                super::theme::icon_text(icon::ARCHIVE)
+                theme::icon_text(icon::ARCHIVE)
                     .size(30.0)
                     .color(hex(p.focus)),
             );
@@ -856,7 +831,7 @@ impl Shell {
                 } else {
                     format!("{count} {}", s.items_word)
                 };
-                ui.label(RichText::new(summary).color(hex(p.muted)));
+                muted(ui, summary);
             });
         });
         ui.add_space(12.0);
@@ -867,14 +842,13 @@ impl Shell {
         let mut auto_changed = false;
         card(ui, s.output_name, None, false, |ui| {
             let name = ui.add(
-                super::widgets::field(ui, &mut self.controller.state.output_name)
-                    .desired_width(f32::INFINITY),
+                field(ui, &mut self.controller.state.output_name).desired_width(f32::INFINITY),
             );
-            super::widgets::named(&name, s.output_name);
+            named(&name, s.output_name);
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 auto_changed = switch(ui, &mut auto, &auto_label).changed();
-                ui.label(RichText::new(&auto_label).color(hex(p.muted)));
+                muted(ui, &auto_label);
             });
         });
         if auto_changed {
@@ -898,9 +872,8 @@ impl Shell {
             ui.horizontal(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     browse = icon_button(ui, icon::FOLDER_OPEN, s.browse_word, true).clicked();
-                    let field =
-                        ui.add(super::widgets::field(ui, &mut place).desired_width(f32::INFINITY));
-                    super::widgets::named(&field, s.save_in);
+                    let field = ui.add(field(ui, &mut place).desired_width(f32::INFINITY));
+                    named(&field, s.save_in);
                     typed = field.changed();
                 });
             });
@@ -935,7 +908,7 @@ impl Shell {
         card(ui, s.col_method, None, true, |ui| {
             match self.controller.compressor() {
                 Compressor::Fixed(name) => {
-                    ui.label(RichText::new(name).color(hex(p.muted)));
+                    muted(ui, name);
                 }
                 Compressor::Codec {
                     codec,
@@ -963,11 +936,7 @@ impl Shell {
         let mut moved = false;
         card(ui, s.level, Some(&level_label), true, |ui| {
             // The card lays inline controls out right to left.
-            ui.label(
-                RichText::new(s.max_word)
-                    .size(text_size(ui.style(), -1.0))
-                    .color(hex(p.muted)),
-            );
+            small_muted(ui, s.max_word);
             ui.spacing_mut().slider_width = 220.0;
             moved = ui
                 .add(
@@ -976,11 +945,7 @@ impl Shell {
                         .show_value(false),
                 )
                 .changed();
-            ui.label(
-                RichText::new(s.min_word)
-                    .size(text_size(ui.style(), -1.0))
-                    .color(hex(p.muted)),
-            );
+            small_muted(ui, s.min_word);
         });
         if moved {
             self.controller.set_level(Level::new(at as u8));
@@ -1001,12 +966,11 @@ impl Shell {
                         let eye = if show { icon::EYE_SLASH } else { icon::EYE };
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             toggle = icon_button(ui, eye, s.show_password_word, true).clicked();
-                            let edit =
-                                super::widgets::field(ui, &mut self.controller.state.add_password)
-                                    .password(!show)
-                                    .desired_width(f32::INFINITY);
+                            let edit = field(ui, &mut self.controller.state.add_password)
+                                .password(!show)
+                                .desired_width(f32::INFINITY);
                             let field = secret_edit(ui, edit);
-                            super::widgets::named(&field, s.password_word);
+                            named(&field, s.password_word);
                         });
                     });
                     if crate::controller::hides_names(format) {
@@ -1060,11 +1024,11 @@ impl Shell {
                 });
             if custom {
                 let size = ui.add(
-                    super::widgets::field(ui, &mut self.controller.state.volume_text)
+                    field(ui, &mut self.controller.state.volume_text)
                         .hint_text("250m")
                         .desired_width(90.0),
                 );
-                super::widgets::named(&size, s.volume_custom);
+                named(&size, s.volume_custom);
             }
         });
         self.controller.state.volume = choice;
@@ -1105,10 +1069,7 @@ impl Shell {
         );
         ui.add_space(4.0);
         let mut remove = None;
-        egui::Frame::new()
-            .fill(super::theme::alpha(p.background, 0.55))
-            .stroke(egui::Stroke::new(1.0, super::theme::alpha(p.border, 0.6)))
-            .corner_radius(6)
+        card_frame(&p)
             .inner_margin(egui::Margin::symmetric(8, 6))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -1116,7 +1077,7 @@ impl Shell {
                 if count == 0 {
                     ui.add_space(30.0);
                     ui.vertical_centered(|ui| {
-                        ui.label(RichText::new(s.drop_inputs_here).color(hex(p.muted)));
+                        muted(ui, s.drop_inputs_here);
                     });
                     return;
                 }
@@ -1136,15 +1097,9 @@ impl Shell {
                             ui.horizontal(|ui| {
                                 let is_dir = facts[index].1;
                                 let glyph = if is_dir { icon::FOLDER } else { icon::FILE };
-                                ui.label(
-                                    super::theme::icon_text(glyph)
-                                        .size(15.0)
-                                        .color(hex(if is_dir { p.focus } else { p.muted })),
-                                );
-                                let name = path
-                                    .file_name()
-                                    .map(|n| n.to_string_lossy().to_string())
-                                    .unwrap_or_else(|| path.display().to_string());
+                                let ink = if is_dir { p.focus } else { p.muted };
+                                ui.label(theme::icon_text(glyph).size(15.0).color(hex(ink)));
+                                let name = leaf_name(path);
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
@@ -1157,7 +1112,7 @@ impl Shell {
                                             None if is_dir => s.folder_word.to_string(),
                                             None => String::new(),
                                         };
-                                        ui.label(RichText::new(size).color(hex(p.muted)));
+                                        muted(ui, size);
                                         ui.with_layout(
                                             egui::Layout::left_to_right(egui::Align::Center),
                                             |ui| {
@@ -1213,7 +1168,7 @@ impl Shell {
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
                 icon::DOWNLOAD_SIMPLE,
-                super::theme::icon_font(22.0),
+                theme::icon_font(22.0),
                 hex(p.focus),
             );
             ui.add_space(6.0);
@@ -1222,13 +1177,12 @@ impl Shell {
                 ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
                     heading(ui, &fill(s.update_title, &[("version", available)]));
-                    ui.label(
-                        RichText::new(fill(
+                    small_muted(
+                        ui,
+                        fill(
                             s.update_versions,
                             &[("installed", installed), ("available", available)],
-                        ))
-                        .size(text_size(ui.style(), -1.0))
-                        .color(hex(p.muted)),
+                        ),
                     );
                 });
             });
@@ -1236,10 +1190,7 @@ impl Shell {
         ui.add_space(14.0);
         section_title(ui, &fill(s.whats_new, &[("version", available)]));
         ui.add_space(4.0);
-        egui::Frame::new()
-            .fill(theme::alpha(p.background, 0.55))
-            .stroke(egui::Stroke::new(1.0, theme::alpha(p.border, 0.6)))
-            .corner_radius(6)
+        card_frame(&p)
             .inner_margin(egui::Margin::symmetric(14, 10))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -1249,7 +1200,7 @@ impl Shell {
                     .show(ui, |ui| {
                         let notes = changelog_only(&release.notes);
                         if notes.trim().is_empty() {
-                            ui.label(RichText::new(s.no_notes).color(hex(p.muted)));
+                            muted(ui, s.no_notes);
                         } else {
                             release_notes(ui, &p, notes);
                         }
@@ -1264,16 +1215,11 @@ impl Shell {
             self.controller.open_release_page();
         }
         ui.add_space(4.0);
-        ui.label(
-            RichText::new(s.review_notes)
-                .size(text_size(ui.style(), -1.0))
-                .color(hex(p.muted)),
-        );
-        let label = s.download_update;
+        small_muted(ui, s.review_notes);
         let mut go = false;
         let mut cancel = false;
         Self::footer_buttons(ui, |ui| {
-            go = primary_button(ui, label, true).clicked();
+            go = primary_button(ui, s.download_update, true).clicked();
             cancel = secondary_button(ui, s.cancel, true).clicked();
         });
         if go {
@@ -1286,7 +1232,6 @@ impl Shell {
 
     fn name_dialog(&mut self, ui: &mut egui::Ui, kind: ModalKind) {
         let s = self.controller.s();
-        let p = palette_of(ui.ctx());
         let (title, hint, confirm) = if kind == ModalKind::NewFolder {
             (s.new_folder, s.folder_name, s.new_folder)
         } else if kind == ModalKind::Label {
@@ -1305,11 +1250,10 @@ impl Shell {
         } else {
             hint.to_string()
         };
-        ui.label(RichText::new(description).color(hex(p.muted)));
+        muted(ui, description);
         ui.add_space(6.0);
-        let field =
-            ui.add(super::widgets::field(ui, &mut self.name_value).desired_width(f32::INFINITY));
-        super::widgets::named(&field, title);
+        let field = ui.add(field(ui, &mut self.name_value).desired_width(f32::INFINITY));
+        named(&field, title);
         if self.focus_name {
             field.request_focus();
             self.focus_name = false;
@@ -1344,7 +1288,7 @@ impl Shell {
         );
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new(s.filesystem_word).color(hex(p.muted)));
+            muted(ui, s.filesystem_word);
             egui::ComboBox::from_id_salt("arca-format-fs")
                 .selected_text(crate::controller::disk::FORMATS[fs])
                 .show_ui(ui, |ui| {
@@ -1354,9 +1298,9 @@ impl Shell {
                 });
         });
         ui.add_space(4.0);
-        ui.label(RichText::new(s.label_hint).color(hex(p.muted)));
-        let field = ui.add(super::widgets::field(ui, &mut label).desired_width(f32::INFINITY));
-        super::widgets::named(&field, s.label_hint);
+        muted(ui, s.label_hint);
+        let field = ui.add(field(ui, &mut label).desired_width(f32::INFINITY));
+        named(&field, s.label_hint);
         let mut go = false;
         let mut cancel = false;
         Self::footer_buttons(ui, |ui| {
@@ -1459,26 +1403,26 @@ impl Shell {
         if compact {
             rail.menu_button(theme::icon_text(icon::MAGNIFYING_GLASS).size(16.0), |ui| {
                 let field = ui.add(
-                    super::widgets::field(ui, &mut self.settings_query)
+                    field(ui, &mut self.settings_query)
                         .hint_text(s.settings_search)
                         .desired_width(200.0),
                 );
-                super::widgets::named(&field, s.settings_search);
+                named(&field, s.settings_search);
             })
             .response
             .on_hover_text(s.settings_search);
         } else {
             let field = rail.add(
-                super::widgets::field(ui, &mut self.settings_query)
+                field(ui, &mut self.settings_query)
                     .hint_text(format!("{}  {}", icon::MAGNIFYING_GLASS, s.settings_search))
                     .margin(egui::vec2(8.0, 5.0))
                     .desired_width(f32::INFINITY),
             );
-            super::widgets::named(&field, s.settings_search);
+            named(&field, s.settings_search);
         }
         rail.add_space(10.0);
         if matching.is_empty() && !compact {
-            rail.label(RichText::new(s.settings_no_match).color(hex(p.muted)));
+            muted(&mut rail, s.settings_no_match);
         }
         for (section, label, glyph) in &matching {
             let on = self.settings_section == *section;
@@ -1564,10 +1508,7 @@ impl Shell {
             SettingsSection::Keybindings => self.settings_keys(ui),
             SettingsSection::Updates => self.settings_updates(ui),
             SettingsSection::About => {
-                egui::Frame::new()
-                    .fill(theme::alpha(p.background, 0.55))
-                    .stroke(egui::Stroke::new(1.0, theme::alpha(p.border, 0.6)))
-                    .corner_radius(6)
+                card_frame(&p)
                     .inner_margin(egui::Margin::same(16))
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
@@ -1585,7 +1526,7 @@ impl Shell {
                                     RichText::new(format!("Arca {}", crate::controller::VERSION))
                                         .font(theme::display(18.0)),
                                 );
-                                ui.label(RichText::new(s.about_blurb).color(hex(p.muted)));
+                                muted(ui, s.about_blurb);
                             });
                         });
                     });
@@ -1651,44 +1592,35 @@ impl Shell {
         if peek_changed {
             self.set_next_pane(peek);
         }
-        let mut folder_peek = self.controller.state.settings.folder_peek;
-        card(ui, s.folder_peek, Some(s.folder_peek_hint), true, |ui| {
-            if switch(ui, &mut folder_peek, s.folder_peek).changed() {
+        self.setting_switch(ui, s.folder_peek, s.folder_peek_hint, |settings| {
+            &mut settings.folder_peek
+        });
+        self.setting_switch(ui, s.pointer_focus, s.pointer_focus_hint, |settings| {
+            &mut settings.pointer_focus
+        });
+        self.setting_switch(ui, s.show_preview_panel, s.preview_hint, |settings| {
+            &mut settings.preview_visible
+        });
+        self.setting_switch(ui, s.show_folder_tree, s.tree_hint, |settings| {
+            &mut settings.folders
+        });
+    }
+
+    /// A card holding one switch that writes straight to the settings.
+    fn setting_switch(
+        &mut self,
+        ui: &mut egui::Ui,
+        label: &str,
+        hint: &str,
+        pick: fn(&mut crate::Settings) -> &mut bool,
+    ) {
+        card(ui, label, Some(hint), true, |ui| {
+            let mut on = *pick(&mut self.controller.state.settings);
+            if switch(ui, &mut on, label).changed() {
                 self.controller
-                    .update_settings(|settings| settings.folder_peek = folder_peek);
+                    .update_settings(|settings| *pick(settings) = on);
             }
         });
-        let mut pointer_focus = self.controller.state.settings.pointer_focus;
-        card(
-            ui,
-            s.pointer_focus,
-            Some(s.pointer_focus_hint),
-            true,
-            |ui| {
-                if switch(ui, &mut pointer_focus, s.pointer_focus).changed() {
-                    self.controller
-                        .update_settings(|settings| settings.pointer_focus = pointer_focus);
-                }
-            },
-        );
-        for (label, hint, pick) in [
-            (
-                s.show_preview_panel,
-                s.preview_hint,
-                (|settings| &mut settings.preview_visible) as fn(&mut crate::Settings) -> &mut bool,
-            ),
-            (s.show_folder_tree, s.tree_hint, |settings| {
-                &mut settings.folders
-            }),
-        ] {
-            card(ui, label, Some(hint), true, |ui| {
-                let mut on = *pick(&mut self.controller.state.settings);
-                if switch(ui, &mut on, label).changed() {
-                    self.controller
-                        .update_settings(|settings| *pick(settings) = on);
-                }
-            });
-        }
     }
 
     fn choices(&mut self, ui: &mut egui::Ui, section: SettingsSection) {
@@ -1778,12 +1710,12 @@ impl Shell {
         section_title(ui, s.library_section);
         ui.horizontal(|ui| {
             let field = ui.add(
-                super::widgets::field(ui, &mut self.theme_query)
+                field(ui, &mut self.theme_query)
                     .hint_text(s.search_themes)
                     .background_color(hex(p.raised))
                     .desired_width(240.0),
             );
-            super::widgets::named(&field, s.search_themes);
+            named(&field, s.search_themes);
             let f = self.theme_filter;
             if let Some(i) = segmented(
                 ui,
@@ -1962,10 +1894,7 @@ impl Shell {
         let folder = themes::folder()
             .map(|d| d.display().to_string())
             .unwrap_or_default();
-        egui::Frame::new()
-            .fill(theme::alpha(p.background, 0.55))
-            .stroke(egui::Stroke::new(1.0, theme::alpha(p.border, 0.6)))
-            .corner_radius(6)
+        card_frame(&p)
             .inner_margin(egui::Margin::same(4))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -2073,21 +2002,18 @@ impl Shell {
         let mut keep = true;
         let mut save = false;
         ui.add_space(8.0);
-        egui::Frame::new()
-            .fill(theme::alpha(p.background, 0.55))
-            .stroke(egui::Stroke::new(1.0, theme::alpha(p.border, 0.6)))
-            .corner_radius(6)
+        card_frame(&p)
             .inner_margin(egui::Margin::same(14))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.label(egui::RichText::new(s.add_theme).strong());
                 ui.add_space(4.0);
                 let field = ui.add(
-                    super::widgets::field(ui, &mut draft.name)
+                    field(ui, &mut draft.name)
                         .hint_text(s.theme_name)
                         .desired_width(f32::INFINITY),
                 );
-                super::widgets::named(&field, s.theme_name);
+                named(&field, s.theme_name);
                 ui.add_space(4.0);
                 if let Some(i) = segmented(
                     ui,
@@ -2213,7 +2139,7 @@ impl Shell {
                         if self.capturing == Some(index) {
                             ui.label(RichText::new(s.keys_press).italics().color(hex(p.focus)));
                         } else if self.keymap.chords(index).is_empty() {
-                            ui.label(RichText::new(s.keys_none).color(hex(p.muted)));
+                            muted(ui, s.keys_none);
                         } else {
                             for chord in self.keymap.chords(index) {
                                 kbd(ui, &chord.label(s));
@@ -2263,17 +2189,7 @@ impl Shell {
         egui::Grid::new("arca-fixed-keys")
             .num_columns(2)
             .spacing([12.0, 6.0])
-            .show(ui, |ui| {
-                for (keys, what) in fixed_rows(s) {
-                    ui.horizontal(|ui| {
-                        for key in keys {
-                            kbd(ui, &shortcut_label(key, s));
-                        }
-                    });
-                    ui.label(what);
-                    ui.end_row();
-                }
-            });
+            .show(ui, |ui| key_rows(ui, fixed_key_rows(s)));
     }
 
     fn settings_updates(&mut self, ui: &mut egui::Ui) {
@@ -2314,21 +2230,9 @@ impl Shell {
         }
         ui.add_space(12.0);
         section_title(ui, s.preferences_section);
-        let mut ask = self.controller.state.settings.ask_on_drop;
-        let mut ask_changed = false;
-        card(
-            ui,
-            s.ask_on_drop_title,
-            Some(s.ask_on_drop_hint),
-            true,
-            |ui| {
-                ask_changed = switch(ui, &mut ask, s.ask_on_drop_title).changed();
-            },
-        );
-        if ask_changed {
-            self.controller
-                .update_settings(|settings| settings.ask_on_drop = ask);
-        }
+        self.setting_switch(ui, s.ask_on_drop_title, s.ask_on_drop_hint, |settings| {
+            &mut settings.ask_on_drop
+        });
         let mut on = self.controller.state.settings.updates;
         let mut toggled = false;
         card(ui, s.check_updates, Some(s.updates_hint), true, |ui| {

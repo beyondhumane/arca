@@ -125,10 +125,6 @@ pub(crate) fn icon_toggle(
     response
 }
 
-/// The blue call to action of a dialog.
-/// A context-menu entry: glyph, label and the shortcut at the far end. The
-/// glyph comes from the icon font, so it is laid out as its own section
-/// rather than relying on the text font to carry it.
 fn entry_job(ui: &Ui, glyph: &str, label: &str, enabled: bool) -> egui::text::LayoutJob {
     let p = palette_of(ui.ctx());
     let style = ui.style();
@@ -189,14 +185,12 @@ pub(crate) fn menu_entry(
 /// A menu entry that is one of a set, with a tick where the shortcut goes
 /// when it is the one in force.
 pub(crate) fn pick_entry(ui: &mut Ui, glyph: &str, label: &str, on: bool) -> Response {
-    let p = palette_of(ui.ctx());
-    let job = entry_job(ui, glyph, label, true);
-    let mark = if on {
-        theme::icon_text(egui_phosphor::regular::CHECK).color(hex(p.focus))
-    } else {
-        egui::RichText::new(" ")
-    };
-    ui.add(egui::Button::new(job).shortcut_text(mark))
+    marked_entry(
+        ui,
+        glyph,
+        label,
+        on.then_some(egui_phosphor::regular::CHECK),
+    )
 }
 
 /// A sort-menu entry: the column's glyph and label, with the direction
@@ -208,17 +202,20 @@ pub(crate) fn sort_entry(
     on: bool,
     ascending: bool,
 ) -> Response {
+    let arrow = if ascending {
+        egui_phosphor::regular::ARROW_UP
+    } else {
+        egui_phosphor::regular::ARROW_DOWN
+    };
+    marked_entry(ui, glyph, label, on.then_some(arrow))
+}
+
+fn marked_entry(ui: &mut Ui, glyph: &str, label: &str, mark: Option<&str>) -> Response {
     let p = palette_of(ui.ctx());
     let job = entry_job(ui, glyph, label, true);
-    let mark = if on {
-        let arrow = if ascending {
-            egui_phosphor::regular::ARROW_UP
-        } else {
-            egui_phosphor::regular::ARROW_DOWN
-        };
-        theme::icon_text(arrow).color(hex(p.focus))
-    } else {
-        egui::RichText::new(" ")
+    let mark = match mark {
+        Some(mark) => theme::icon_text(mark).color(hex(p.focus)),
+        None => egui::RichText::new(" "),
     };
     ui.add(egui::Button::new(job).shortcut_text(mark))
 }
@@ -246,6 +243,7 @@ pub(crate) fn field<'t>(ui: &Ui, text: &'t mut dyn egui::TextBuffer) -> egui::Te
         .margin(egui::Margin::symmetric(8, 4))
 }
 
+/// The blue call to action of a dialog.
 pub(crate) fn primary_button(ui: &mut Ui, label: &str, enabled: bool) -> Response {
     ui.scope(|ui| {
         let (rest, hover) = if ui.style().visuals.dark_mode {
@@ -298,6 +296,16 @@ pub(crate) fn muted(ui: &mut Ui, text: impl Into<String>) -> Response {
     ui.label(RichText::new(text.into()).color(hex(p.muted)))
 }
 
+/// Muted text a step smaller than the body.
+pub(crate) fn small_muted(ui: &mut Ui, text: impl Into<String>) -> Response {
+    let p = palette_of(ui.ctx());
+    ui.label(
+        RichText::new(text.into())
+            .size(theme::text_size(ui.style(), -1.0))
+            .color(hex(p.muted)),
+    )
+}
+
 pub(crate) fn group_label(ui: &mut Ui, text: &str) {
     let p = palette_of(ui.ctx());
     ui.add_space(10.0);
@@ -314,6 +322,15 @@ pub(crate) fn group_label(ui: &mut Ui, text: &str) {
     ui.add_space(2.0);
 }
 
+/// The faint, outlined box a settings card is drawn in; the margin is the
+/// caller's.
+pub(crate) fn card_frame(p: &theme::Palette) -> egui::Frame {
+    egui::Frame::new()
+        .fill(theme::alpha(p.background, 0.55))
+        .stroke(Stroke::new(1.0, theme::alpha(p.border, 0.6)))
+        .corner_radius(6)
+}
+
 /// A settings card: a title, an optional description, and its control.
 pub(crate) fn card(
     ui: &mut Ui,
@@ -323,10 +340,7 @@ pub(crate) fn card(
     control: impl FnOnce(&mut Ui),
 ) {
     let p = palette_of(ui.ctx());
-    egui::Frame::new()
-        .fill(theme::alpha(p.background, 0.55))
-        .stroke(Stroke::new(1.0, theme::alpha(p.border, 0.6)))
-        .corner_radius(6)
+    card_frame(&p)
         .inner_margin(egui::Margin::symmetric(14, 10))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -474,7 +488,6 @@ pub(crate) fn segmented(ui: &mut Ui, choices: &[(&str, bool)]) -> Option<usize> 
     picked
 }
 
-/// A key cap, as drawn in the shortcut sheet and the footer.
 /// `− 13 +` in one piece: returns -1 or +1 when a side is pressed.
 pub(crate) fn stepper(ui: &mut Ui, shown: &str, can_dec: bool, can_inc: bool) -> Option<i8> {
     let p = palette_of(ui.ctx());
@@ -526,6 +539,7 @@ pub(crate) fn stepper(ui: &mut Ui, shown: &str, can_dec: bool, can_inc: bool) ->
     step
 }
 
+/// A key cap, as drawn in the shortcut sheet and the footer.
 pub(crate) fn kbd(ui: &mut Ui, keys: &str) {
     let p = palette_of(ui.ctx());
     egui::Frame::new()

@@ -13,7 +13,7 @@ impl Shell {
         let p = palette_of(ui.ctx());
         let layout = decide(self.width, &self.controller.state.settings);
         let one_shot = self.controller.state.one_shot;
-        let browsing = self.controller.state.archive.is_some() || self.controller.on_disk();
+        let browsing = self.browsing();
         let bar = egui::Frame::new()
             .fill(hex(p.surface))
             .inner_margin(egui::Margin::symmetric(8, 5));
@@ -201,8 +201,8 @@ impl Shell {
         let p = palette_of(ui.ctx());
         let columns = self.controller.state.browser.columns;
         let flat = self.controller.state.settings.flat;
-        ui.menu_button(super::theme::icon_text(icon::LIST).size(16.0), |ui| {
-            super::widgets::fitted(ui, |ui| {
+        ui.menu_button(theme::icon_text(icon::LIST).size(16.0), |ui| {
+            fitted(ui, |ui| {
                 // A right-to-left row inside a menu would otherwise stretch the
                 // menu across the whole window.
                 ui.set_min_width(240.0);
@@ -272,7 +272,7 @@ impl Shell {
                 ui.horizontal(|ui| {
                     ui.add_space(6.0);
                     ui.label(
-                        super::theme::icon_text(icon::TEXT_AA)
+                        theme::icon_text(icon::TEXT_AA)
                             .size(15.0)
                             .color(hex(p.focus)),
                     );
@@ -310,7 +310,6 @@ impl Shell {
     fn header(&mut self, ui: &mut egui::Ui) {
         let s = self.controller.s();
         let idle = self.background_idle();
-        let archive = self.controller.state.archive.is_some();
         let own_bar = self.own_title_bar();
         if own_bar {
             self.title_grip(ui);
@@ -342,7 +341,7 @@ impl Shell {
                 if icon_button(ui, icon::GEAR_SIX, s.settings, idle).clicked() {
                     self.controller.state.show_settings = true;
                 }
-                let browsing = archive || self.controller.on_disk();
+                let browsing = self.browsing();
                 let search_tip = format!(
                     "{}  ({})",
                     s.search_word,
@@ -475,20 +474,20 @@ impl Shell {
         let p = palette_of(ui.ctx());
         ui.add_space(4.0);
         ui.label(
-            super::theme::icon_text(icon::FUNNEL)
+            theme::icon_text(icon::FUNNEL)
                 .size(15.0)
                 .color(hex(p.focus)),
         );
         let total = self.controller.folder_total();
         let hint = fill(s.filter_items, &[("count", &total.to_string())]);
         let response = ui.add(
-            super::widgets::field(ui, &mut self.filter_value)
+            field(ui, &mut self.filter_value)
                 .id(id)
                 .hint_text(hint.clone())
                 .frame(egui::Frame::NONE)
                 .desired_width(ui.available_width()),
         );
-        super::widgets::named(&response, &hint);
+        named(&response, &hint);
         if self.focus_filter {
             response.request_focus();
             self.focus_filter = false;
@@ -517,7 +516,7 @@ impl Shell {
         let mut dropped = None;
         for (position, index) in shown.iter().enumerate() {
             if position > 0 {
-                ui.label(super::theme::icon_text(icon::CARET_RIGHT).color(hex(p.muted)));
+                ui.label(theme::icon_text(icon::CARET_RIGHT).color(hex(p.muted)));
             }
             if position == 1 && !hidden.is_empty() {
                 ui.menu_button("…", |ui| {
@@ -529,7 +528,7 @@ impl Shell {
                 })
                 .response
                 .on_hover_text(s.hidden_folders);
-                ui.label(super::theme::icon_text(icon::CARET_RIGHT).color(hex(p.muted)));
+                ui.label(theme::icon_text(icon::CARET_RIGHT).color(hex(p.muted)));
             }
             let (label, path) = &crumbs[*index];
             let text = if *index == last {
@@ -588,9 +587,8 @@ impl Shell {
         let idle = self.background_idle();
         let archive = self.controller.state.archive.is_some();
         let writable = self.controller.writable();
-        let on_disk = self.controller.on_disk();
-        ui.menu_button(super::theme::icon_text(icon::DOTS_THREE).size(16.0), |ui| {
-            super::widgets::fitted(ui, |ui| {
+        ui.menu_button(theme::icon_text(icon::DOTS_THREE).size(16.0), |ui| {
+            fitted(ui, |ui| {
                 let can_tab = self.controller.can_change_tab() && !self.controller.state.one_shot;
                 if menu_entry(
                     ui,
@@ -684,7 +682,7 @@ impl Shell {
                 }
                 ui.separator();
                 group_label(ui, s.selection_group);
-                let browsing = archive || on_disk;
+                let browsing = self.browsing();
                 if ui
                     .add_enabled(
                         idle && browsing,
@@ -753,10 +751,7 @@ impl Shell {
                 let recent = self.controller.state.settings.recent.clone();
                 ui.menu_button(s.recent_group, |ui| {
                     for path in recent.iter().take(RECENT_MAX) {
-                        let name = std::path::Path::new(path)
-                            .file_name()
-                            .map(|name| name.to_string_lossy().to_string())
-                            .unwrap_or_else(|| path.clone());
+                        let name = leaf_name(Path::new(path));
                         if ui
                             .add_enabled(idle, egui::Button::new(name))
                             .on_hover_text(path)
@@ -815,7 +810,7 @@ impl Shell {
             icon::DOWNLOAD_SIMPLE,
             0.0,
             egui::TextFormat {
-                font_id: super::theme::icon_font(14.0),
+                font_id: theme::icon_font(14.0),
                 color: hex(p.success),
                 valign: egui::Align::Center,
                 ..Default::default()
@@ -856,7 +851,6 @@ impl Shell {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 self.update_notice(ui);
                 if self.dialog.is_some() {
-                    let p = palette_of(ui.ctx());
                     ui.label(
                         RichText::new(s.picker_waiting)
                             .size(text_size(ui.style(), -1.0))
@@ -883,7 +877,7 @@ impl Shell {
                         self.jobs_open = !jobs_open;
                     }
                 }
-                if self.controller.state.archive.is_some() || self.controller.on_disk() {
+                if self.browsing() {
                     let visible = self
                         .controller
                         .visible_rows()
