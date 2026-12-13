@@ -1,5 +1,32 @@
 # Changelog
 
+## [1.2.0](https://github.com/beyondhumane/arca/compare/v1.1.0...v1.2.0) (2026-12-13)
+
+
+### Features
+
+* **arca-gui:** draw tab icons like the list and drop the accent line ([6290355](https://github.com/beyondhumane/arca/commit/6290355207e40fda4ece45977fe313417d3c6c00))
+* **arca-gui:** rework the settings title, language picker and shortcuts ([54ff53a](https://github.com/beyondhumane/arca/commit/54ff53a8accd874d5f75436b283feeb5fcfb6a43))
+* **arca-setup:** choose which formats Arca opens ([fe0ad3c](https://github.com/beyondhumane/arca/commit/fe0ad3ce094b067159b107062f1eee2ac41d3a1f))
+* **arca-setup:** slide the option switches ([ce2c2cc](https://github.com/beyondhumane/arca/commit/ce2c2cc183477f15d66c8cef8a83fa61855ed55d))
+* **arca-setup:** tick disc images by default ([cd3776c](https://github.com/beyondhumane/arca/commit/cd3776c979670385ba362ebdbc78cbd820919fac))
+* **installer:** ship Arca's own installer in releases ([a616e89](https://github.com/beyondhumane/arca/commit/a616e899aa01f334acee2350940b8c94c5b3ef5e))
+
+
+### Bug fixes
+
+* **arca-gui:** clamp a stale list cursor before Shift+arrow selection ([3b22a53](https://github.com/beyondhumane/arca/commit/3b22a533480ee94b838b38313d92908d89a8ca90))
+* **arca-gui:** let the tabs close up smoothly when a middle tab is closed ([3e8f71a](https://github.com/beyondhumane/arca/commit/3e8f71a3c9e4928e1c1dc7fa77b7a2d84790cd6f))
+* **arca-gui:** never lose files when moving folders on disk ([1d4c575](https://github.com/beyondhumane/arca/commit/1d4c5757ba98b6b86856a472d8b19cd0439e382c))
+* **arca-gui:** only take cut entries out of an archive that landed whole ([acf3256](https://github.com/beyondhumane/arca/commit/acf3256020dcedf252f098482467c811b6ae2b93))
+* **arca-gui:** stop a $ before a non-ASCII letter crashing the preview ([c3206cd](https://github.com/beyondhumane/arca/commit/c3206cdd0d240f8a398e0b55def61a2e05343e9f))
+* extract a split or multivolume archive once when every part is picked ([c2be518](https://github.com/beyondhumane/arca/commit/c2be518b4f96ad5b6175f3f707787de504e4b589))
+
+
+### Documentation
+
+* **arca-gui:** say what the release page constant is for ([c37d1bf](https://github.com/beyondhumane/arca/commit/c37d1bf2e02b41fab6a438a195e6852b5c45c636))
+
 ## [1.1.0](https://github.com/beyondhumane/arca/compare/v1.0.0...v1.1.0) (2026-12-07)
 
 
