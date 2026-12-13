@@ -1,18 +1,12 @@
-use std::ffi::OsStr;
+mod common;
+
+use common::run;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../arca-extra/tests/fixtures")
         .join(name)
-}
-
-fn run(args: &[&OsStr]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_arca"))
-        .args(args)
-        .output()
-        .unwrap()
 }
 
 fn newc(entries: &[(&str, u32, &[u8])]) -> Vec<u8> {

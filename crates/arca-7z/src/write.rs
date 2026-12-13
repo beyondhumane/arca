@@ -154,13 +154,7 @@ pub fn create_7z_into<W: Write + io::Seek>(
         if header_size > 16 * 1024 * 1024 {
             return Err(Error::Limit("7z header size".into()));
         }
-        let meta = fs::symlink_metadata(&source.path)?;
-        if !meta.is_file() && !meta.is_dir() {
-            return Err(Error::Unsupported(
-                "7z source is not a regular file or directory".into(),
-            ));
-        }
-        metadata.push(meta);
+        metadata.push(source_metadata(&source.path)?);
     }
     if options.password.is_some()
         && !options.hide_names
@@ -225,6 +219,18 @@ pub fn create_7z_into<W: Write + io::Seek>(
         return Err(Error::Cancelled);
     }
     Ok(out)
+}
+
+/// The metadata of a file or folder to put in, without following a link.
+/// Anything else is refused.
+pub(crate) fn source_metadata(path: &Path) -> Result<fs::Metadata> {
+    let meta = fs::symlink_metadata(path)?;
+    if !meta.is_file() && !meta.is_dir() {
+        return Err(Error::Unsupported(
+            "7z source is not a regular file or directory".into(),
+        ));
+    }
+    Ok(meta)
 }
 
 /// The entry for a file or folder going in under `name`, with its time.
@@ -514,14 +520,17 @@ fn filter_of(path: &Path, name: &str, len: u64) -> Option<Filter> {
         }
     }
     sniff(&head[..read]).unwrap_or_else(|| {
-        let extension = Path::new(name)
-            .extension()
-            .map(|e| e.to_string_lossy().to_ascii_lowercase())
-            .unwrap_or_default();
         EXECUTABLE
-            .contains(&extension.as_str())
+            .contains(&extension(name).as_str())
             .then_some(Filter::X86)
     })
+}
+
+fn extension(name: &str) -> String {
+    Path::new(name)
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default()
 }
 
 struct Block {
@@ -541,27 +550,11 @@ fn solid_blocks(
     files: &[usize],
     tracker: Option<&std::cell::RefCell<Tracker<'_>>>,
 ) -> Result<Vec<Block>> {
-    let extension = |i: usize| {
-        Path::new(&sources[i].name)
-            .extension()
-            .map(|e| e.to_string_lossy().to_ascii_lowercase())
-            .unwrap_or_default()
-    };
     let mut groups: Vec<(Option<Filter>, Vec<usize>)> = Vec::new();
     for &i in files {
         let kind = match tracker {
             Some(tracker) => {
-                let mut tracker = tracker.borrow_mut();
-                let progress = Progress {
-                    phase: Phase::Create,
-                    entries_done: tracker.done,
-                    entries_total: tracker.total,
-                    bytes_done: tracker.bytes,
-                    name: &sources[i].name,
-                };
-                if !(tracker.notify)(progress) {
-                    return Err(Error::Cancelled);
-                }
+                tracker.borrow_mut().tell(&sources[i].name)?;
                 filter_of(&sources[i].path, &sources[i].name, metadata[i].len())
             }
             None => None,
@@ -574,7 +567,8 @@ fn solid_blocks(
     groups.sort_by_key(|(kind, _)| *kind);
     let mut blocks = Vec::new();
     for (kind, mut group) in groups {
-        group.sort_by_cached_key(|&i| (extension(i), sources[i].name.to_lowercase()));
+        group
+            .sort_by_cached_key(|&i| (extension(&sources[i].name), sources[i].name.to_lowercase()));
         let mut block = Vec::new();
         let mut size = 0u64;
         for &i in group.iter() {
@@ -751,6 +745,23 @@ pub(crate) struct Tracker<'n> {
     pub(crate) changed: bool,
 }
 
+impl Tracker<'_> {
+    pub(crate) fn tell(&mut self, name: &str) -> Result<()> {
+        let progress = Progress {
+            phase: Phase::Create,
+            entries_done: self.done,
+            entries_total: self.total,
+            bytes_done: self.bytes,
+            name,
+        };
+        if (self.notify)(progress) {
+            Ok(())
+        } else {
+            Err(Error::Cancelled)
+        }
+    }
+}
+
 /// A file of a solid block, opened when the block first reads from it so that
 /// a block of thousands of files never holds thousands of handles.
 struct Lazy<'a, 'n> {
@@ -765,14 +776,7 @@ struct Lazy<'a, 'n> {
 impl Read for Lazy<'_, '_> {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         let mut tracker = self.tracker.borrow_mut();
-        let progress = Progress {
-            phase: Phase::Create,
-            entries_done: tracker.done,
-            entries_total: tracker.total,
-            bytes_done: tracker.bytes,
-            name: self.name,
-        };
-        if !(tracker.notify)(progress) {
+        if tracker.tell(self.name).is_err() {
             tracker.cancelled = true;
             return Err(io::Error::other("cancelled"));
         }

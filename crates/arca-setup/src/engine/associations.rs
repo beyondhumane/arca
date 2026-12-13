@@ -1,4 +1,5 @@
 use arca_core::{Association, Container, Format};
+use std::collections::BTreeSet;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileType {
@@ -21,6 +22,44 @@ pub fn file_types() -> Vec<FileType> {
             },
             on_request: format.association() == Association::OnRequest,
         })
+        .collect()
+}
+
+/// What a fresh install opens with Arca: every type it can register.
+pub fn every() -> BTreeSet<String> {
+    file_types()
+        .into_iter()
+        .map(|kind| kind.extension)
+        .collect()
+}
+
+/// The types left out, as the uninstall entry keeps them between updates.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn skipped_text(chosen: &BTreeSet<String>) -> String {
+    file_types()
+        .into_iter()
+        .filter(|kind| !chosen.contains(&kind.extension))
+        .map(|kind| kind.extension)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The types an earlier install chose: all but those it left out, so a type
+/// added since comes in. One from before the list chose what it registered,
+/// which left out the types registered only on request unless asked for.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn remembered(
+    skipped: Option<&str>,
+    registered: impl Fn(&FileType) -> bool,
+) -> BTreeSet<String> {
+    let left_out: Option<BTreeSet<&str>> = skipped.map(|text| text.split_whitespace().collect());
+    file_types()
+        .into_iter()
+        .filter(|kind| match &left_out {
+            Some(left_out) => !left_out.contains(kind.extension.as_str()),
+            None => !kind.on_request || registered(kind),
+        })
+        .map(|kind| kind.extension)
         .collect()
 }
 
@@ -60,6 +99,27 @@ mod tests {
             .step_by(2)
             .map(str::to_string)
             .collect()
+    }
+
+    #[test]
+    fn what_was_left_out_stays_out_and_the_rest_comes_in() {
+        assert!(every().contains(".iso"));
+        assert_eq!(skipped_text(&every()), "");
+
+        let mut chosen = every();
+        chosen.remove(".rar");
+        chosen.remove(".iso");
+        let text = skipped_text(&chosen);
+        assert_eq!(text, ".rar .iso");
+        assert_eq!(remembered(Some(&text), |_| false), chosen);
+
+        assert_eq!(remembered(Some(""), |_| false), every());
+    }
+
+    #[test]
+    fn an_install_that_kept_no_list_chose_what_it_registered() {
+        assert_eq!(remembered(None, |_| false), extensions(false));
+        assert_eq!(remembered(None, |kind| kind.progid == "Arca.iso"), every());
     }
 
     #[test]
@@ -179,10 +239,7 @@ mod tests {
             .into_iter()
             .map(|kind| (kind.extension, kind.progid))
             .collect();
-        let all = extensions(false)
-            .union(&extensions(true))
-            .cloned()
-            .collect();
+        let all = every();
         assert_eq!(open_with, expected);
         assert_eq!(capabilities, expected);
         assert_eq!(supported, all);

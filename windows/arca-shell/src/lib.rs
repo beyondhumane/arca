@@ -53,13 +53,10 @@ impl Action {
             // WinRAR does. Only with one archive selected: with several there
             // is more than one answer and the generic wording is the honest
             // one.
-            Action::ExtractToFolder => {
-                let archives: Vec<&PathBuf> = paths.iter().filter(|p| is_archive(p)).collect();
-                match archives.as_slice() {
-                    [only] => wide(&format!("Extract to \"{}\\\"", archive_stem(only))),
-                    _ => wide("Extract to a new folder"),
-                }
-            }
+            Action::ExtractToFolder => match one_per_set(paths).as_slice() {
+                [only] => wide(&format!("Extract to \"{}\\\"", archive_stem(only))),
+                _ => wide("Extract to a new folder"),
+            },
         }
     }
 
@@ -126,6 +123,45 @@ fn split_name(name: &str) -> Option<&str> {
     })
 }
 
+// arca_core::volumes::whole_name: backup.zip for backup.zip.001. Three digits
+// up to 999, then the number as it is, never zero.
+fn whole(name: &str) -> &str {
+    let Some((stem, suffix)) = name.rsplit_once('.') else {
+        return name;
+    };
+    let part = (3..=5).contains(&suffix.len())
+        && suffix.bytes().all(|b| b.is_ascii_digit())
+        && suffix
+            .parse::<u32>()
+            .is_ok_and(|n| n > 0 && format!("{n:03}") == suffix);
+    if part && !stem.is_empty() {
+        stem
+    } else {
+        name
+    }
+}
+
+// arca_rar::set_stem: backup for backup.partN.rar, old for old.rar and old.r00
+// to old.z99. The second value tells the two namings apart, and for the newer
+// one how many digits it uses.
+fn rar_set(name: &str) -> Option<(&str, usize)> {
+    let lower = name.to_ascii_lowercase();
+    if let Some(stem) = lower.strip_suffix(".rar") {
+        if let Some((prefix, digits)) = stem.rsplit_once(".part") {
+            if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
+                return Some((&name[..prefix.len()], digits.len()));
+            }
+        }
+        return Some((&name[..stem.len()], 0));
+    }
+    let (stem, ext) = lower.rsplit_once('.')?;
+    let ext = ext.as_bytes();
+    let legacy = ext.len() == 3
+        && (b'r'..=b'z').contains(&ext[0])
+        && ext[1..].iter().all(u8::is_ascii_digit);
+    legacy.then(|| (&name[..stem.len()], 0))
+}
+
 // Has to agree with archive_stem in arca-gui, which is what actually creates
 // the folder: this only writes the label.
 fn archive_stem(p: &std::path::Path) -> String {
@@ -133,7 +169,38 @@ fn archive_stem(p: &std::path::Path) -> String {
         .file_name()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_default();
-    split_name(&name).map_or_else(|| name.clone(), str::to_string)
+    let name = whole(&name);
+    rar_set(name)
+        .map(|(stem, _)| stem)
+        .or_else(|| split_name(name))
+        .unwrap_or(name)
+        .to_string()
+}
+
+// Every part of a split or multivolume archive selected together is one
+// archive: it is extracted or opened once, not once per part, as arca-gui's
+// one_per_set does.
+fn one_per_set(paths: &[PathBuf]) -> Vec<&PathBuf> {
+    let mut seen = std::collections::HashSet::new();
+    paths
+        .iter()
+        .filter(|p| is_archive(p))
+        .filter(|p| {
+            let name = p
+                .file_name()
+                .map(|s| s.to_string_lossy().to_ascii_lowercase())
+                .unwrap_or_default();
+            let set = if whole(&name).len() < name.len() {
+                format!("split:{}", whole(&name))
+            } else if let Some((stem, digits)) = rar_set(&name) {
+                format!("rar{digits}:{stem}")
+            } else {
+                format!("one:{name}")
+            };
+            let dir = p.parent().map(|d| d.to_string_lossy().to_ascii_lowercase());
+            seen.insert((dir, set))
+        })
+        .collect()
 }
 
 // The name is all this looks at. Nothing here opens a file, let alone parses
@@ -141,16 +208,11 @@ fn archive_stem(p: &std::path::Path) -> String {
 // with an archive is hand its path to arca.exe. Same answer as
 // arca_core::Format::detect, legacy RAR volumes (.r00 to .z99) included.
 fn is_archive(p: &std::path::Path) -> bool {
-    if split_name(&p.to_string_lossy()).is_some() {
-        return true;
-    }
-    let Some(ext) = p.extension().and_then(|ext| ext.to_str()) else {
+    let Some(name) = p.file_name().map(|s| s.to_string_lossy()) else {
         return false;
     };
-    let ext = ext.as_bytes();
-    ext.len() == 3
-        && (b'r'..=b'z').contains(&ext[0].to_ascii_lowercase())
-        && ext[1..].iter().all(u8::is_ascii_digit)
+    let name = whole(&name);
+    split_name(name).is_some() || rar_set(name).is_some()
 }
 
 fn to_pwstr(s: PCWSTR) -> Result<PWSTR> {
@@ -406,7 +468,7 @@ fn run(action: Action, paths: &[PathBuf]) -> Result<()> {
     // a separate thing to look at. The rest hand the whole selection to one
     // process on purpose.
     if action == Action::Open {
-        for p in paths.iter().filter(|p| is_archive(p)) {
+        for p in one_per_set(paths) {
             std::process::Command::new(exe_path()?)
                 .arg(p)
                 .spawn()
@@ -420,13 +482,13 @@ fn run(action: Action, paths: &[PathBuf]) -> Result<()> {
         Action::Open => unreachable!("handled above"),
         Action::ExtractHere => {
             cmd.arg("--extract-here");
-            for p in paths.iter().filter(|p| is_archive(p)) {
+            for p in one_per_set(paths) {
                 cmd.arg(p);
             }
         }
         Action::ExtractToFolder => {
             cmd.arg("--extract-to-folder");
-            for p in paths.iter().filter(|p| is_archive(p)) {
+            for p in one_per_set(paths) {
                 cmd.arg(p);
             }
         }
@@ -861,7 +923,11 @@ mod tests {
             (r"C:\x\backup.tar.zst", "backup"),
             (r"C:\x\backup.tzst", "backup"),
             (r"C:\x\notes.txt.ZST", "notes.txt"),
-            (r"C:\x\backup.part1.rar", "backup.part1"),
+            (r"C:\x\backup.part1.rar", "backup"),
+            (r"C:\x\backup.part2.rar", "backup"),
+            (r"C:\x\old.r00", "old"),
+            (r"C:\x\backup.zip.001", "backup"),
+            (r"C:\x\backup.tar.gz.002", "backup"),
             (r"C:\x\comic.CBR", "comic"),
             (r"C:\x\My.Book.EPUB", "My.Book"),
             (r"C:\x\app-release.apk", "app-release"),
@@ -991,15 +1057,79 @@ mod tests {
     }
 
     #[test]
+    fn the_parts_of_one_set_are_one_archive() {
+        let set = [
+            r"C:\x\t.part1.rar",
+            r"C:\x\t.part2.rar",
+            r"C:\x\T.PART3.RAR",
+        ];
+        assert_eq!(text(Action::ExtractToFolder, &set), "Extract to \"t\\\"");
+        let owned: Vec<PathBuf> = set.iter().map(PathBuf::from).collect();
+        assert_eq!(one_per_set(&owned), [&owned[0]]);
+
+        let mixed: Vec<PathBuf> = [
+            r"C:\x\a.zip.001",
+            r"C:\x\a.zip.002",
+            r"C:\x\old.rar",
+            r"C:\x\old.r00",
+            r"C:\x\t.part1.rar",
+            r"C:\x\notes.txt",
+            r"C:\y\a.zip.003",
+        ]
+        .iter()
+        .map(PathBuf::from)
+        .collect();
+        assert_eq!(
+            one_per_set(&mixed),
+            [&mixed[0], &mixed[2], &mixed[4], &mixed[6]]
+        );
+        assert_eq!(
+            text(Action::ExtractToFolder, &[r"C:\x\a.zip.001", r"C:\x\b.zip"]),
+            "Extract to a new folder"
+        );
+    }
+
+    #[test]
     fn every_format_arca_reads_gets_the_archive_actions() {
         for name in [
-            "a.zip", "a.7z", "a.tar", "a.tgz", "a.tar.gz", "a.txz", "a.xz", "a.tbz", "a.bz2",
-            "a.tzst", "a.zst", "a.gz", "a.txt.gz", "a.RAR", "a.r00", "a.z99", "a.cbr", "a.jar",
-            "a.epub", "a.iso",
+            "a.zip",
+            "a.7z",
+            "a.tar",
+            "a.tgz",
+            "a.tar.gz",
+            "a.txz",
+            "a.xz",
+            "a.tbz",
+            "a.bz2",
+            "a.tzst",
+            "a.zst",
+            "a.gz",
+            "a.txt.gz",
+            "a.RAR",
+            "a.r00",
+            "a.z99",
+            "a.cbr",
+            "a.jar",
+            "a.epub",
+            "a.iso",
+            "a.zip.001",
+            "a.7z.002",
+            "a.tar.gz.003",
+            "a.zip.1000",
         ] {
             assert!(is_archive(std::path::Path::new(name)), "{name}");
         }
-        for name in ["a.txt", "a.r0", "a.rev", "zip", "a.q00"] {
+        for name in [
+            "a.txt",
+            "a.r0",
+            "a.rev",
+            "zip",
+            "a.q00",
+            "movie.mkv.001",
+            "a.zip.000",
+            "a.zip.01",
+            ".001",
+        ] {
             assert!(!is_archive(std::path::Path::new(name)), "{name}");
         }
     }

@@ -1,17 +1,14 @@
+mod common;
+
+use common::{run, stderr, stdout};
 use std::path::{Path, PathBuf};
+#[cfg(feature = "rar")]
 use std::process::{Command, Output};
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../arca-rar/tests/fixtures")
         .join(name)
-}
-
-fn run(args: &[&std::ffi::OsStr]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_arca"))
-        .args(args)
-        .output()
-        .unwrap()
 }
 
 #[cfg(feature = "rar")]
@@ -21,14 +18,6 @@ fn run_in(dir: &Path, args: &[&std::ffi::OsStr]) -> Output {
         .args(args)
         .output()
         .unwrap()
-}
-
-fn stderr(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stderr).into_owned()
-}
-
-fn stdout(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
 fn listing(dir: &Path) -> Vec<String> {

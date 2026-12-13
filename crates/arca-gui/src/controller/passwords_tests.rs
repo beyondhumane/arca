@@ -1,21 +1,8 @@
+use super::jobs_tests::settle;
 use super::*;
-use crate::test_support::Room;
+use crate::test_support::{Room, GO};
 use crate::vault::{Keyring, Saved};
 use zeroize::Zeroizing;
-
-fn settle(controller: &mut AppController) {
-    let end = Instant::now() + std::time::Duration::from_secs(60);
-    while controller.state.busy
-        || controller.working()
-        || controller.vault_busy()
-        || controller.state.preview.status == PreviewStatus::Loading
-    {
-        assert!(!controller.receive());
-        controller.poll_preview();
-        assert!(Instant::now() < end, "worker did not complete");
-        std::thread::sleep(std::time::Duration::from_millis(2));
-    }
-}
 
 fn saved(mask: &str, password: &str, auto: bool) -> Saved {
     Saved {
@@ -255,7 +242,7 @@ fn zipcrypto_archives_get_saved_passwords_offered_and_not_tried() {
     let archive = zip(&room, "secret");
     let mut app = with(vec![saved("*.zip", "secret", true)]);
     app.state.archive = Some(archive.clone());
-    app.state.entries = list_entries(&archive, None, &|_, _, _| true).unwrap().0;
+    app.state.entries = list_entries(&archive, None, GO).unwrap().0;
     for entry in &mut app.state.entries {
         entry.zipcrypto = true;
     }
@@ -412,7 +399,7 @@ fn zipcrypto_zip(path: &Path, password: &str) {
 }
 
 fn one_byte_impostor(archive: &Path) -> String {
-    let entries = list_entries(archive, None, &|_, _, _| true).unwrap().0;
+    let entries = list_entries(archive, None, GO).unwrap().0;
     assert!(entries[0].zipcrypto);
     (0..100_000)
         .map(|i| format!("wrong{i}"))

@@ -7,9 +7,9 @@ use std::{
 };
 
 use arca_core::{Error, Level, Result};
-use sevenz_rust2::{BlockDecoder, EncoderMethod as M, Password};
+use sevenz_rust2::{BlockDecoder, Password};
 
-use crate::{rewrite_7z, upstream, Change, Phase, Progress, SevenZArchive};
+use crate::{is_encrypted, rewrite_7z, upstream, Change, Phase, Progress, SevenZArchive};
 
 /// What [`salvage_7z`] wrote and what it had to leave out.
 #[derive(Default)]
@@ -106,10 +106,7 @@ fn check_block<R: Read + io::Seek>(
     members: &[usize],
 ) -> Result<(Vec<usize>, String)> {
     let archive = &source.archive;
-    let encrypted = archive.blocks[block]
-        .coders
-        .iter()
-        .any(|c| c.encoder_method_id() == M::ID_AES256_SHA256);
+    let encrypted = is_encrypted(&archive.blocks[block]);
     let no_password = Password::empty();
     let password = if encrypted {
         &source.password

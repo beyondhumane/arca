@@ -31,20 +31,19 @@
 mod win;
 
 #[cfg(windows)]
-pub use win::{drag, drag_files, Effect, Item, Refused};
+pub use win::{drag, drag_files};
 
 /// What one entry looks like to the shell before anything has been extracted.
-#[cfg(not(windows))]
 pub struct Item {
     /// Where it lands relative to the drop, backslashes and all. The shell
     /// makes any folders the path names.
     pub name: String,
     pub size: u64,
+    /// Seconds since the Unix epoch, when the archive recorded one.
     pub mtime: Option<i64>,
 }
 
 /// What the drop turned out to be.
-#[cfg(not(windows))]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Effect {
     None,
@@ -52,18 +51,18 @@ pub enum Effect {
     Move,
 }
 
-/// Always [`Effect::None`] away from Windows: there is no drag to start.
-#[cfg(not(windows))]
-pub fn drag_files(_paths: &[std::path::PathBuf]) -> Effect {
-    Effect::None
-}
-
-/// Why an entry was not handed over.
-#[cfg(not(windows))]
+/// Why an entry was not handed over. The shell treats a cancel as the user's
+/// own choice and stops quietly; a failure it reports.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Refused {
     Cancelled,
     Failed,
+}
+
+/// Always [`Effect::None`] away from Windows: there is no drag to start.
+#[cfg(not(windows))]
+pub fn drag_files(_paths: &[std::path::PathBuf]) -> Effect {
+    Effect::None
 }
 
 /// Always [`Effect::None`] away from Windows: there is no drag to start, so

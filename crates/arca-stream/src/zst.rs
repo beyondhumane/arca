@@ -164,11 +164,9 @@ mod native {
 
     fn describe(e: io::Error) -> io::Error {
         match e.kind() {
-            io::ErrorKind::UnexpectedEof => io::Error::new(
-                io::ErrorKind::UnexpectedEof,
-                "the Zstandard stream is truncated",
-            ),
-            io::ErrorKind::Interrupted => e,
+            io::ErrorKind::UnexpectedEof | io::ErrorKind::Interrupted => {
+                crate::describe("Zstandard", e)
+            }
             _ if e.to_string().contains("memory") => io::Error::new(
                 io::ErrorKind::OutOfMemory,
                 format!(
@@ -176,7 +174,7 @@ mod native {
                     1u64 << (WINDOW_LOG_MAX - 20)
                 ),
             ),
-            kind => io::Error::new(kind, format!("corrupt Zstandard data: {e}")),
+            _ => crate::describe("Zstandard", e),
         }
     }
 

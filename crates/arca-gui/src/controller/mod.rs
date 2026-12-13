@@ -59,7 +59,7 @@ pub(crate) use state::{AppState, UpdateCheck};
 use crate::archive_ops::*;
 use crate::model::*;
 use crate::settings::Settings;
-use crate::tree::{children_of, entries_under, kind_of, parent_of, search_under, Row};
+use crate::tree::{children_of, entries_under, kind_of, leaf_of, parent_of, search_under, Row};
 use crate::{
     clipboard,
     i18n::{strings, Strings},
@@ -189,14 +189,38 @@ fn worker_notify<'a>(
     hold: &'a std::sync::atomic::AtomicBool,
 ) -> impl Fn(usize, usize, &str) -> bool + Sync + 'a {
     move |i, n, name| {
-        use std::sync::atomic::Ordering;
-        if tx.send(Message::Progress(i, n, name.to_string())).is_err() {
-            return false;
-        }
-        while hold.load(Ordering::Relaxed) && !stop.load(Ordering::Relaxed) {
-            std::thread::sleep(std::time::Duration::from_millis(60));
-        }
-        !stop.load(Ordering::Relaxed)
+        tx.send(Message::Progress(i, n, name.to_string())).is_ok() && wait_while_held(stop, hold)
+    }
+}
+
+fn wait_while_held(
+    stop: &std::sync::atomic::AtomicBool,
+    hold: &std::sync::atomic::AtomicBool,
+) -> bool {
+    use std::sync::atomic::Ordering;
+    while hold.load(Ordering::Relaxed) && !stop.load(Ordering::Relaxed) {
+        std::thread::sleep(std::time::Duration::from_millis(60));
+    }
+    !stop.load(Ordering::Relaxed)
+}
+
+fn unique_stamp() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0)
+}
+
+fn rewritten_archive(job: &Job) -> Option<&PathBuf> {
+    match job {
+        Job::Password { archive, .. }
+        | Job::Delete { archive, .. }
+        | Job::Rename { archive, .. }
+        | Job::Move { archive, .. }
+        | Job::NewFolder { archive, .. }
+        | Job::Add { archive, .. }
+        | Job::Comment { archive, .. } => Some(archive),
+        _ => None,
     }
 }
 
@@ -336,8 +360,7 @@ impl AppController {
         match action {
             AppAction::Open(path) => self.open(path),
             AppAction::Browse(path) => {
-                self.state.notice.clear();
-                self.state.error = false;
+                self.set_notice("", false);
                 self.browse_disk(&path);
             }
             AppAction::CloseArchive => self.close_archive(),
@@ -389,8 +412,6 @@ impl AppController {
             AppAction::RequestDelete => self.request_delete(),
             AppAction::ConfirmDelete(confirmed) => self.confirm_delete(confirmed),
             AppAction::AnswerDrop(choice) => self.answer_drop(choice),
-            // The worker reads this at the end of every entry. Let it go first,
-            // or the news would sit unread until somebody pressed Resume.
             AppAction::CancelTask(id) => self.cancel_task(id),
             AppAction::HoldTask(id, held) => self.hold_task(id, held),
             AppAction::DismissTask(id) => self.dismiss_task(id),
@@ -412,8 +433,7 @@ impl AppController {
             return;
         };
         if arca_core::volumes::is_part(&archive) || detect(&archive) != Some(Format::Zip) {
-            self.state.notice = self.cannot_change(detect(&archive));
-            self.state.error = true;
+            self.set_notice(self.cannot_change(detect(&archive)), true);
             return;
         }
         if self.blocked() {
@@ -529,8 +549,7 @@ impl AppController {
         self.state.password_input.clear();
         // Whatever the last attempt left in the status bar is answered by this
         // one; a wrong password writes a fresh notice from `access_failed`.
-        self.state.notice.clear();
-        self.state.error = false;
+        self.set_notice("", false);
         match pending {
             pending @ (Pending::Extract(_) | Pending::Read(_)) => {
                 self.authenticate(pending, Some(password))
@@ -566,11 +585,6 @@ impl AppController {
         }
     }
 
-    /// Opens the add box, with whatever was just picked added to it.
-    ///
-    /// Adding rather than replacing is what lets a selection be built out of
-    /// both files and folders: the native dialog only offers one or the other,
-    /// so a mixed selection takes more than one pass through here.
     /// Compress borrows `state.format` for the new archive's format, so leaving
     /// it without creating anything gives back the format of what is open;
     /// otherwise a read-only archive would show the ZIP editing controls.
@@ -580,6 +594,12 @@ impl AppController {
             self.state.format = format;
         }
     }
+
+    /// Opens the add box, with whatever was just picked added to it.
+    ///
+    /// Adding rather than replacing is what lets a selection be built out of
+    /// both files and folders: the native dialog only offers one or the other,
+    /// so a mixed selection takes more than one pass through here.
     pub(crate) fn prepare_compress(&mut self, inputs: Vec<PathBuf>) {
         if !Self::create_formats().contains(&self.state.format) {
             self.state.format = Self::default_format(&self.state.settings);
@@ -596,10 +616,8 @@ impl AppController {
         // Only while the box has no name in it, so a name typed by hand is not
         // overwritten by the next folder added.
         if self.state.output_name.is_empty() && !self.state.pending_inputs.is_empty() {
-            self.state.output_name = quick_output(&self.state.pending_inputs, self.state.format)
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_default();
+            self.state.output_name =
+                name_of(&quick_output(&self.state.pending_inputs, self.state.format));
         }
         self.state.view = View::Add;
     }
@@ -777,12 +795,8 @@ impl AppController {
 
     pub(crate) fn set_create_format(&mut self, format: Format) {
         let suggested = |format| {
-            (!self.state.pending_inputs.is_empty()).then(|| {
-                quick_output(&self.state.pending_inputs, format)
-                    .file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_default()
-            })
+            (!self.state.pending_inputs.is_empty())
+                .then(|| name_of(&quick_output(&self.state.pending_inputs, format)))
         };
         if let (Some(old), Some(new)) = (suggested(self.state.format), suggested(format)) {
             if old == self.state.output_name {
@@ -869,8 +883,7 @@ impl AppController {
     }
     pub(crate) fn request_delete(&mut self) {
         if !self.can_change() {
-            self.state.notice = self.cannot_change(Some(self.state.format));
-            self.state.error = true;
+            self.set_notice(self.cannot_change(Some(self.state.format)), true);
             return;
         }
         let names = self.selected_names();
@@ -1006,13 +1019,7 @@ impl AppController {
     pub(crate) fn summary(&self) -> String {
         let s = self.s();
         if self.on_disk() {
-            let rows = self.rows_for(
-                &self.state.active_pane().directory,
-                "",
-                (SortColumn::Name, true),
-                false,
-                false,
-            );
+            let rows = self.folder_rows();
             let raw: u64 = rows
                 .iter()
                 .filter(|row| !row.is_dir)
@@ -1059,6 +1066,10 @@ impl AppController {
             self.navigate_panes(self.state.history[self.state.here].clone());
         }
     }
+    // The top of what is ticked. A folder with every one of its entries ticked
+    // stands for all of them, so a copy hands the clipboard one folder instead
+    // of the fifteen hundred files inside it, and the Explorer pastes a folder
+    // rather than a heap of loose files.
     pub(crate) fn selected_roots(&self) -> Vec<String> {
         self.selection_roots(&self.state.active_pane().directory, |index| {
             self.state
@@ -1085,7 +1096,7 @@ impl AppController {
             .state
             .entries
             .iter()
-            .map(|e| e.name.replace('\\', "/"))
+            .map(|e| slashed(&e.name))
             .collect();
         // Whether everything under a prefix is ticked, worked out once per
         // prefix: the same ancestors come round again for every file in a
@@ -1128,15 +1139,6 @@ impl AppController {
         roots
     }
 
-    // Ctrl+C and Ctrl+X. The clipboard carries paths, not archive entries, so
-    // what is picked is extracted into a folder of its own under the temporary
-    // directory first and those paths are what the shell is handed.
-    //
-    // A cut marks the rows and asks the shell to move rather than copy, which
-    // is what empties the temporary folder afterwards. It does not take the
-    // entries out of the archive: nothing tells this window whether the paste
-    // ever happened, and removing them on the guess that it did would lose them
-    // for good the moment somebody changed their mind.
     pub(crate) fn clear_picked(&mut self) {
         self.cancel_preview();
         self.state
@@ -1180,6 +1182,40 @@ impl AppController {
     pub(crate) fn s(&self) -> &'static Strings {
         strings(self.state.settings.effective_lang())
     }
+    // Whether taking the ticked entries out by name takes exactly what lands
+    // on the disk: no entry left behind shares a ticked name, and no two
+    // ticked ones land on one path, which a case-blind disk or a renamed
+    // character would make them do.
+    fn cut_lands_whole(&self, dir: &Path) -> bool {
+        let mut named: HashMap<&str, usize> = HashMap::new();
+        for entry in &self.state.entries {
+            *named.entry(entry.name.as_str()).or_default() += 1;
+        }
+        let mut landing = HashSet::new();
+        self.state
+            .entries
+            .iter()
+            .zip(&self.state.active_pane().checked)
+            .filter(|(_, &on)| on)
+            .all(|(entry, _)| {
+                named.get(entry.name.as_str()) == Some(&1)
+                    && arca_core::safe_name(&entry.name).is_ok_and(|path| {
+                        landing.insert(arca_core::extraction::claim_key(&dir.join(path)))
+                    })
+            })
+    }
+
+    fn picked_files(&self, dir: &Path) -> Vec<PathBuf> {
+        self.state
+            .entries
+            .iter()
+            .zip(&self.state.active_pane().checked)
+            .filter(|(entry, &on)| on && !entry.is_dir)
+            .filter_map(|(entry, _)| arca_core::safe_name(&entry.name).ok())
+            .map(|path| dir.join(path))
+            .collect()
+    }
+
     pub(crate) fn selected_names(&self) -> Vec<String> {
         self.state
             .entries
@@ -1190,10 +1226,6 @@ impl AppController {
             .collect()
     }
 
-    // The top of what is ticked. A folder with every one of its entries ticked
-    // stands for all of them, so a copy hands the clipboard one folder instead
-    // of the fifteen hundred files inside it, and the Explorer pastes a folder
-    // rather than a heap of loose files.
     /// Gives up on an archive still being read and goes back to where the
     /// window was. The reading thread is told to stop and whatever it still
     /// sends is not listened to.
@@ -1266,8 +1298,7 @@ impl AppController {
         // it first would lose it if the rename then failed, and would fail
         // outright when a rewrite left no archive behind.
         if let Err(e) = fs::rename(&keep, &archive) {
-            self.state.notice = e.to_string();
-            self.state.error = true;
+            self.set_notice(e.to_string(), true);
             self.state.undo = Some((archive, word));
             return;
         }
@@ -1309,13 +1340,11 @@ impl AppController {
         self.entries_changed();
         self.state.folders = tree::folders_of(&self.state.entries);
         self.clear_picked();
-        self.state.active_pane_mut().cursor = None;
         self.state.active_pane_mut().directory.clear();
         self.state.history = vec![String::new()];
         self.state.here = 0;
         self.reset_browser_panes();
-        self.state.notice = self.summary();
-        self.state.error = false;
+        self.set_notice(self.summary(), false);
     }
 
     /// A fresh pair of flags for a job about to start, handed back so the
@@ -1414,10 +1443,7 @@ impl AppController {
                 installer,
                 sums,
             }),
-            _ => {
-                self.state.notice = self.s().update_failed.to_string();
-                self.state.error = true;
-            }
+            _ => self.set_notice(self.s().update_failed, true),
         }
     }
 
@@ -1457,7 +1483,7 @@ impl AppController {
         let mut moves: Vec<(String, String)> = Vec::new();
         for root in roots {
             let from = root.trim_end_matches('/').to_string();
-            let leaf = from.rsplit('/').next().unwrap_or(&from).to_string();
+            let leaf = leaf_of(&from).to_string();
             let to = format!("{target}{leaf}");
             // Already there, or into itself: nothing to do rather than a
             // rewrite that changes nothing.
@@ -1480,8 +1506,7 @@ impl AppController {
             .collect();
         if let Some((_, to)) = moves.iter().find(|(_, to)| taken.contains(to.as_str())) {
             let leaf = to.rsplit('/').next().unwrap_or(to);
-            self.state.notice = fill(s.name_taken, &[("name", leaf)]);
-            self.state.error = true;
+            self.set_notice(fill(s.name_taken, &[("name", leaf)]), true);
             return;
         }
         self.run_job(Job::Move {
@@ -1563,11 +1588,6 @@ impl AppController {
         }
     }
 
-    // Double clicking a file pulls that one entry out to a temporary folder and
-    // hands it to whatever the system opens it with. It runs on its own thread
-    // because the entry can be large, and reports through the same progress
-    // window as everything else.
-    //
     // What is carried is the rows the drag picked up, not the selection: a row
     // dragged without being ticked first is the whole of what is meant. Each
     // file keeps its path from the folder its root sits in, so a dragged
@@ -1579,7 +1599,7 @@ impl AppController {
             .iter()
             .filter(|e| !e.is_dir)
             .filter_map(|e| {
-                let full = e.name.replace('\\', "/");
+                let full = slashed(&e.name);
                 let rel = roots.iter().find_map(|root| {
                     let root = root.trim_end_matches('/');
                     let inside = full == root || full.starts_with(&format!("{root}/"));
@@ -1592,13 +1612,6 @@ impl AppController {
             .collect()
     }
 
-    // Dragging rows out of the window. The window waits while the pointer is
-    // carrying them, as any drag source does, and is free again at the drop.
-    //
-    // Nothing is extracted here. The shell is handed a list of names and sizes
-    // and, after the drop, asks for one file at a time on a thread of its own
-    // behind its own progress window, so a drag that is thought better of costs
-    // nothing, and a drag of six gigabytes starts as fast as a drag of one file.
     pub(crate) fn go_to(&mut self, path: String) {
         self.navigate_panes(path);
         self.record_pane_history();
@@ -1631,12 +1644,6 @@ impl AppController {
         });
     }
 
-    // The folders of the archive down the side, the way WinRAR and the Explorer
-    // both offer one.
-    //
-    // It earns its place in a deep archive, where walking to a folder six
-    // levels down and back is a dozen double clicks. Off by default: in a flat
-    // archive it would be an empty column taking a fifth of the window.
     pub(crate) fn can_go_forward(&self) -> bool {
         self.state.here + 1 < self.state.history.len()
     }
@@ -1691,13 +1698,9 @@ impl AppController {
         let sizes: Vec<u64> = entries.iter().map(|e| e.size).collect();
         let total: u64 = sizes.iter().sum();
         let names: Vec<String> = items.iter().map(|i| i.name.clone()).collect();
-        let stamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
         let room = std::env::temp_dir()
             .join("Arca")
-            .join(format!("drag-{stamp:x}"));
+            .join(format!("drag-{:x}", unique_stamp()));
         let (pulled, taken) = channel::<Pulled>();
         let s = self.s();
         let leftover = room.clone();
@@ -1742,12 +1745,7 @@ impl AppController {
             use std::sync::atomic::Ordering::Relaxed;
             let entry = entries.get(i).ok_or(arca_drag::Refused::Failed)?;
             let _ = pulled.send(Pulled::Taking(i));
-            let gate = |_: usize, _: usize, _: &str| {
-                while hold.load(Relaxed) && !stop.load(Relaxed) {
-                    std::thread::sleep(std::time::Duration::from_millis(60));
-                }
-                !stop.load(Relaxed)
-            };
+            let gate = |_: usize, _: usize, _: &str| wait_while_held(&stop, &hold);
             let path = if gate(0, 0, "") {
                 extract_one_into(&room, &archive, entry, password.as_deref(), &gate)
                     .map_err(|_| arca_drag::Refused::Failed)
@@ -1791,6 +1789,20 @@ impl AppController {
         Some(cut.paths)
     }
 
+    // Whether the cut waiting on a paste has had it.
+    //
+    // Windows never says. What it does instead, when the clipboard asked for a
+    // move rather than a copy, is take the files out of the folder they were
+    // handed over in, so their absence is the evidence, together with the
+    // witness beside them still being there: a sweep of the temporary folder
+    // takes that too. It is checked when the window gets the keyboard back,
+    // because pasting somewhere else means having gone somewhere else first.
+    //
+    // Only all of them counts. A cut that is half gone is more likely to be a
+    // paste still running than one that finished, and leaving the entries where
+    // they are costs nothing: they will still be there next time. Every way
+    // this can be wrong leaves the archive untouched, which is the side to be
+    // wrong on when there is no undo.
     pub(crate) fn cut_landed(&mut self) {
         let Some(cut) = &self.state.cut_pending else {
             return;
@@ -1798,7 +1810,16 @@ impl AppController {
         if self.blocked() || self.state.archive.as_ref() != Some(&cut.archive) {
             return;
         }
-        if cut.paths.iter().any(|p| p.exists()) {
+        let gone = |path: &Path| {
+            path.symlink_metadata()
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        };
+        if !cut.paths.iter().all(|p| gone(p)) {
+            return;
+        }
+        if gone(&cut.witness) || archive_seen(&cut.archive) != cut.seen {
+            self.state.cut_pending = None;
+            self.state.cut_names.clear();
             return;
         }
         let Some(cut) = self.state.cut_pending.take() else {
@@ -1812,9 +1833,6 @@ impl AppController {
         });
     }
 
-    // What is picked, named the way it should land where it is dropped: the
-    // folder on screen is the base, so dragging a folder out puts that folder
-    // down rather than scattering what was inside it.
     /// The level as the box shows it: the number, with its name when it is
     /// one of the four named ones.
     pub(crate) fn level_name(&self, l: Level) -> String {
@@ -1834,6 +1852,9 @@ impl AppController {
     pub(crate) fn can_go_back(&self) -> bool {
         self.state.here > 0
     }
+    // Files from anywhere outside into the folder the window is showing. Both
+    // the paste and the drop end here so they cannot answer the same question
+    // two different ways.
     pub(crate) fn add_files(&mut self, inputs: Vec<PathBuf>) {
         let Some(archive) = self.state.archive.clone() else {
             return;
@@ -1848,14 +1869,13 @@ impl AppController {
         });
     }
 
-    // What a drop means depends on what the window is already showing. With
-    // nothing open there is only one thing it can be, and that is what it has
-    // always done: open it. With an archive open, dropping a file on it means
-    // putting the file inside, which is what every other archiver does and what
-    // opening a second archive over the first never was.
+    // Ctrl+C and Ctrl+X. The clipboard carries paths, not archive entries, so
+    // what is picked is extracted into a folder of its own under the temporary
+    // directory first and those paths are what the shell is handed.
     //
-    // The exception is dropping an archive onto an archive, which is honestly
-    // both, so it asks instead of picking one and being wrong half the time.
+    // A cut marks the rows and asks the shell to move rather than copy, which
+    // is what empties the temporary folder afterwards. The entries leave the
+    // archive only once that has happened; see `cut_landed`.
     pub(crate) fn copy_to_clipboard(&mut self, cut: bool) {
         if !self.read_access(AppAction::Copy { cut }) {
             return;
@@ -1866,6 +1886,7 @@ impl AppController {
         };
         // Only some archives can have entries taken out of them in place; from
         // any other a cut could never finish, so it is a copy.
+        let asked_cut = cut;
         let cut = cut && self.writable();
         let roots = self.selected_roots();
         if roots.is_empty() {
@@ -1873,21 +1894,25 @@ impl AppController {
         }
         // A folder of its own per copy, so the paths already on the clipboard
         // never end up pointing at something a later copy overwrote.
-        let stamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
+        let stamp = unique_stamp();
         let temp = match fs::canonicalize(std::env::temp_dir()) {
             Ok(path) => clipboard::shell_path(path),
             Err(error) => {
-                self.state.notice = error.to_string();
-                self.state.error = true;
+                self.set_notice(error.to_string(), true);
                 return;
             }
         };
         let dir = temp.join("Arca").join(format!("clip-{stamp:x}"));
         let previous = self.state.clip_dir.replace(dir.clone());
         let names = self.selected_names();
+        let cut = cut && self.cut_lands_whole(&dir);
+        let cut_kept = asked_cut && !cut && self.writable();
+        let files: Vec<PathBuf> = if cut {
+            self.picked_files(&dir)
+        } else {
+            Vec::new()
+        };
+        let witness = dir.with_extension("cut");
         // Before the old folder is thrown away further down: an earlier cut
         // still waiting was watching for those files to disappear, and this is
         // about to delete them itself.
@@ -1910,6 +1935,8 @@ impl AppController {
             archive: archive.clone(),
             paths: landed.clone(),
             names,
+            witness: witness.clone(),
+            seen: archive_seen(&archive),
         });
         // One clipboard at a time: a later copy deletes the folder of the one
         // before it and takes the clipboard over, so it runs after it.
@@ -1927,6 +1954,7 @@ impl AppController {
             .sum();
         let quiet = copies_quietly(bytes);
         let ready = fill(s.on_clipboard, &[("n", &roots.len().to_string())]);
+        let quiet = quiet && !cut_kept;
         let pw = self.state.archive_password.clone();
         self.state.close_when_done = false;
         let source = archive.clone();
@@ -1941,12 +1969,20 @@ impl AppController {
                 let ask = |_: &Path| Answer::Replace;
                 let outcome = extract(&archive, &dir, &wanted, &notify, &ask, pw.as_deref())
                     .map_err(|e| e.to_string())
-                    .and_then(|_| clipboard::set_files(&landed, cut).map(|()| landed.len()));
+                    .and_then(|_| {
+                        // A cut only stays one when every file it would take
+                        // out of the archive is on the disk to be pasted. A
+                        // link Windows would not make, or a file something
+                        // took away as it was written, leaves it a copy.
+                        let cut = cut && landed_whole(&files) && leave_witness(&witness).is_ok();
+                        clipboard::set_files(&landed, cut).map(|()| cut)
+                    });
                 // Only once the new list is on the clipboard: until that moment the
                 // old paths are still what a paste would reach for. A copy that
                 // never got there takes its own half-filled folder with it.
                 let stale = if outcome.is_ok() { previous } else { Some(dir) };
                 if let Some(stale) = stale {
+                    let _ = fs::remove_file(stale.with_extension("cut"));
                     let _ = fs::remove_dir_all(stale);
                 }
                 let _ = tx.send(match outcome {
@@ -1954,12 +1990,12 @@ impl AppController {
                     // announce itself either, and an empty message hands the
                     // status bar back to the summary of what is open. A large one
                     // had a row in Operations, and the row says it is done.
-                    Ok(_) => {
-                        if cut {
-                            let _ = tx.send(Message::CutReady);
-                        }
+                    Ok(true) => {
+                        let _ = tx.send(Message::CutReady);
                         Message::Done(if quiet { String::new() } else { ready })
                     }
+                    Ok(false) if cut || cut_kept => Message::Done(s.cut_kept_as_copy.to_string()),
+                    Ok(false) => Message::Done(if quiet { String::new() } else { ready }),
                     Err(why) => Message::Failed(fill(s.clipboard_failed, &[("why", &why)])),
                 });
             }),
@@ -1972,19 +2008,10 @@ impl AppController {
         self.state.cut_armed = armed.map(|cut| (id, cut));
     }
 
-    // Whether the cut waiting on a paste has had it.
-    //
-    // Windows never says. What it does instead, when the clipboard asked for a
-    // move rather than a copy, is take the files out of the folder they were
-    // handed over in, so their absence is the whole of the evidence. It is
-    // checked when the window gets the keyboard back, because pasting somewhere
-    // else means having gone somewhere else first.
-    //
-    // Only all of them counts. A cut that is half gone is more likely to be a
-    // paste still running than one that finished, and leaving the entries where
-    // they are costs nothing: they will still be there next time. Every way
-    // this can be wrong leaves the archive untouched, which is the side to be
-    // wrong on when there is no undo.
+    // Double clicking a file pulls that one entry out to a temporary folder and
+    // hands it to whatever the system opens it with. It runs on its own thread
+    // because the entry can be large, and reports through the same progress
+    // window as everything else.
     pub(crate) fn open_file(&mut self, index: usize) {
         if self.on_disk() {
             self.open_disk_entry(index);
@@ -2035,10 +2062,6 @@ impl AppController {
         self.enqueue(task);
     }
 
-    // Everything the keyboard does to the list, in one place. `rows` is what is
-    // on screen right now, which is what the arrows should walk: filtering or
-    // changing folder changes the list under the cursor, so it is clamped here
-    // rather than tracked separately.
     pub(crate) fn receive(&mut self) -> bool {
         self.poll_preview();
         // The answer about a newer version, if it ever came. Its own channel,
@@ -2100,8 +2123,6 @@ impl AppController {
                     self.forget_password_notice();
                     if v.iter().any(|e| e.encrypted) && self.state.archive_password.is_none() {
                         self.state.password_input.clear();
-                        self.state.password_wrong = false;
-                        self.state.archive_password = None;
                         self.state.waiting_on_password = Some(Pending::OpenArchive);
                     }
                     self.state.active_pane_mut().checked = vec![false; v.len()];
@@ -2119,16 +2140,13 @@ impl AppController {
                     // list for nothing at all.
                     self.state.window_title = format!(
                         "{} - Arca{}",
-                        path.file_name()
-                            .map(|x| x.to_string_lossy().to_string())
-                            .unwrap_or_default(),
+                        name_of(&path),
                         read_only_suffix(detect(&path))
                     );
                     // Opening clears the status line; one still standing here is
                     // the result of the job whose rewrite this listing reloads.
                     if !notices.is_empty() && self.state.notice.is_empty() {
-                        self.state.notice = notices.join(" ");
-                        self.state.error = false;
+                        self.set_notice(notices.join(" "), false);
                     }
                     self.state.archive = Some(path);
                     let restore_dir = self.state.reread_dir.take();
@@ -2206,20 +2224,12 @@ impl AppController {
             .filter(|p| fs::canonicalize(p).unwrap_or_else(|_| p.clone()) != here)
             .collect();
         if inputs.is_empty() {
-            self.state.notice = self.s().clipboard_empty.to_string();
-            self.state.error = true;
+            self.set_notice(self.s().clipboard_empty, true);
             return;
         }
         self.add_files(inputs);
     }
 
-    // Files from anywhere outside into the folder the window is showing. Both
-    // the paste and the drop end here so they cannot answer the same question
-    // two different ways.
-    /// The folder the visible rows are read against: a deep search lists what
-    /// is underneath the folder you are in, so the folder shown beside a row is
-    /// the part below here. Empty at the root and in the flat view, where a
-    /// path is already read from the top.
     /// The flat view reads every entry from the top, which only means
     /// something inside an archive: on disk the entries are whatever folders
     /// happen to be cached, so the setting waits until an archive is open.
@@ -2227,6 +2237,10 @@ impl AppController {
         self.state.settings.flat && !self.on_disk()
     }
 
+    /// The folder the visible rows are read against: a deep search lists what
+    /// is underneath the folder you are in, so the folder shown beside a row is
+    /// the part below here. Empty at the root and in the flat view, where a
+    /// path is already read from the top.
     pub(crate) fn row_root(&self) -> &str {
         if self.flat() || self.state.active_pane().filter.trim().is_empty() {
             ""
@@ -2242,6 +2256,16 @@ impl AppController {
             self.state.active_pane().order,
             self.flat(),
             !self.state.browser.columns,
+        )
+    }
+
+    fn folder_rows(&self) -> std::rc::Rc<Vec<Row>> {
+        self.rows_for(
+            &self.state.active_pane().directory,
+            "",
+            (SortColumn::Name, true),
+            false,
+            false,
         )
     }
 
@@ -2333,7 +2357,7 @@ impl AppController {
                 .enumerate()
                 .filter(|(_, e)| !e.is_dir)
                 .map(|(i, e)| {
-                    let full = e.name.replace('\\', "/");
+                    let full = slashed(&e.name);
                     Row {
                         // The leaf here and the folder in its own column, the
                         // way WinRAR splits them: a column of paths that all
@@ -2420,14 +2444,12 @@ impl AppController {
         };
         // Against the name the entry is filed under, not the label, which
         // carries the folder a search found the row in.
-        let trimmed = row.path.trim_end_matches('/');
-        if name == trimmed.rsplit('/').next().unwrap_or(trimmed) {
+        if name == leaf_of(&row.path) {
             return;
         }
         let s = self.s();
         if name.is_empty() || name.contains('/') || name.contains('\\') {
-            self.state.notice = s.bad_name.to_string();
-            self.state.error = true;
+            self.set_notice(s.bad_name, true);
             return;
         }
         // Only against what is in this folder: the same name elsewhere in the
@@ -2436,8 +2458,7 @@ impl AppController {
             .iter()
             .any(|r| r.path != path && r.label.eq_ignore_ascii_case(name))
         {
-            self.state.notice = fill(s.name_taken, &[("name", name)]);
-            self.state.error = true;
+            self.set_notice(fill(s.name_taken, &[("name", name)]), true);
             return;
         }
         let to = rename_destination(path, name);
@@ -2456,22 +2477,19 @@ impl AppController {
         });
     }
 
-    // The rule between two columns, and the handle that moves it.
+    // What a drop means depends on what the window is already showing. With
+    // nothing open there is only one thing it can be, and that is what it has
+    // always done: open it. With an archive open, dropping a file on it means
+    // putting the file inside, which is what every other archiver does and what
+    // opening a second archive over the first never was.
     //
-    // The handle is a hand's width either side of the rule and only as tall as
-    // the header, which is where every list of files on the machine puts it.
-    // The table's own went from the header to the foot of the list, so six
-    // columns meant six invisible strips down the length of it and a press
-    // near any of them was a column edge rather than the start of a selection.
-    // The rule is still drawn the whole way down: that is what tells you which
-    // number belongs under which heading halfway down a page.
-    #[allow(clippy::too_many_arguments)]
+    // The exception is dropping an archive onto an archive, which is honestly
+    // both, so it asks instead of picking one and being wrong half the time.
     pub(crate) fn dropped(&mut self, paths: Vec<PathBuf>) {
         if paths.is_empty() {
             return;
         }
-        self.state.notice.clear();
-        self.state.error = false;
+        self.set_notice("", false);
         let open_first = |me: &mut Self, paths: Vec<PathBuf>| {
             if let Some(p) = paths.into_iter().next() {
                 me.open(p);
@@ -2493,8 +2511,7 @@ impl AppController {
             if all_archives {
                 open_first(self, paths);
             } else {
-                self.state.notice = self.cannot_change(detect(&archive));
-                self.state.error = true;
+                self.set_notice(self.cannot_change(detect(&archive)), true);
             }
             return;
         }
@@ -2519,7 +2536,6 @@ impl AppController {
         self.request_preview(index);
     }
 
-    // The file being looked at, in its own window over the list.
     pub(crate) fn open(&mut self, path: PathBuf) {
         self.open_with_password(path, None);
     }
@@ -2564,10 +2580,7 @@ impl AppController {
         if let Some(format) = detect(&path) {
             self.state.format = format;
         }
-        self.state.window_title = format!(
-            "{} - Arca",
-            path.file_name().unwrap_or_default().to_string_lossy()
-        );
+        self.state.window_title = format!("{} - Arca", name_of(&path));
         self.reset_browser_panes();
         self.state.archive_password = None;
         // Whatever was cut belonged to the listing being replaced, and so did
@@ -2576,8 +2589,7 @@ impl AppController {
         self.state.cut_names.clear();
         self.state.cut_armed = None;
         self.state.cut_pending = None;
-        self.state.notice.clear();
-        self.state.error = false;
+        self.set_notice("", false);
         self.remember(&path);
         self.load_listing(path, password);
     }
@@ -2623,24 +2635,16 @@ impl AppController {
         if self.blocked() {
             return;
         }
-        let mutation = match &job {
-            Job::Password { archive, .. }
-            | Job::Delete { archive, .. }
-            | Job::Rename { archive, .. }
-            | Job::Move { archive, .. }
-            | Job::NewFolder { archive, .. }
-            | Job::Add { archive, .. }
-            | Job::Comment { archive, .. } => Some(archive),
-            _ => None,
-        };
+        let mutation = rewritten_archive(&job);
         if mutation.is_some_and(|archive| arca_core::volumes::is_part(archive)) {
-            self.state.error = true;
-            self.state.notice = self.s().split_read_only.into();
+            self.set_notice(self.s().split_read_only, true);
             return;
         }
         if !can_edit(&job) {
-            self.state.error = true;
-            self.state.notice = self.cannot_run(&job, mutation.and_then(|archive| detect(archive)));
+            self.set_notice(
+                self.cannot_run(&job, mutation.and_then(|archive| detect(archive))),
+                true,
+            );
             return;
         }
         let Some(mut job) = self.with_password(job) else {
@@ -2666,17 +2670,9 @@ impl AppController {
     }
 
     fn run_authorized_job(&mut self, job: Job) {
-        if let Job::Password { archive, .. }
-        | Job::Delete { archive, .. }
-        | Job::Rename { archive, .. }
-        | Job::Add { archive, .. }
-        | Job::Move { archive, .. }
-        | Job::NewFolder { archive, .. }
-        | Job::Comment { archive, .. } = &job
-        {
+        if let Some(archive) = rewritten_archive(&job) {
             if !can_edit(&job) {
-                self.state.notice = self.cannot_run(&job, detect(archive));
-                self.state.error = true;
+                self.set_notice(self.cannot_run(&job, detect(archive)), true);
                 return;
             }
         }
@@ -2710,18 +2706,9 @@ impl AppController {
         // done. Started from the toolbar, finishing a job and closing the whole
         // program is indistinguishable from a crash.
         self.state.close_when_done = self.state.one_shot
-            && !matches!(
+            && matches!(
                 job,
-                Job::Test { .. }
-                    | Job::Password { .. }
-                    | Job::Delete { .. }
-                    | Job::Rename { .. }
-                    | Job::CopyTo { .. }
-                    | Job::NewFolder { .. }
-                    | Job::Move { .. }
-                    | Job::Add { .. }
-                    | Job::Comment { .. }
-                    | Job::Repair { .. }
+                Job::Extract { .. } | Job::Compress { .. } | Job::Update { .. }
             );
         // The file on disk is about to change, so the listing has to be redone.
         //
@@ -2988,7 +2975,7 @@ fn renamed_dir(current_dir: &str, from: &str, to: &str, folder: bool) -> String 
 }
 
 fn normalized_dir(dir: &str) -> String {
-    let dir = dir.replace('\\', "/");
+    let dir = slashed(dir);
     let dir = dir.trim_end_matches('/');
     if dir.is_empty() {
         String::new()
@@ -3005,7 +2992,7 @@ fn nearest_existing_dir(entries: &[arca_core::Entry], desired: &str) -> String {
         }
         let prefix = dir.trim_end_matches('/');
         if entries.iter().any(|entry| {
-            let name = entry.name.replace('\\', "/");
+            let name = slashed(&entry.name);
             (entry.is_dir && name.trim_end_matches('/') == prefix) || name.starts_with(&dir)
         }) {
             return dir;
@@ -3017,6 +3004,7 @@ fn nearest_existing_dir(entries: &[arca_core::Entry], desired: &str) -> String {
 #[cfg(test)]
 mod reread_tests {
     use super::*;
+    use crate::test_support::entry;
 
     fn archive() -> PathBuf {
         PathBuf::from("a.zip")
@@ -3127,24 +3115,7 @@ mod reread_tests {
 
     #[test]
     fn deleted_folder_restores_the_nearest_existing_parent() {
-        let entries = vec![arca_core::Entry {
-            name: "kept/file.txt".into(),
-            size: 0,
-            compressed_size: 0,
-            method: arca_core::Method::Store,
-            crc32: None,
-            is_dir: false,
-            mtime: None,
-            created: None,
-            accessed: None,
-            attributes: 0,
-            offset: 0,
-            raw_name: Vec::new(),
-            utf8: true,
-            encrypted: false,
-            zipcrypto: false,
-            aes_strength: None,
-        }];
+        let entries = vec![entry("kept/file.txt", false, 1)];
         assert_eq!(nearest_existing_dir(&entries, "gone/child/"), "");
         assert_eq!(nearest_existing_dir(&entries, "kept/"), "kept/");
     }
@@ -3160,10 +3131,6 @@ mod reread_tests {
     }
 }
 
-/// The password button asks before it writes.
-///
-/// It used to build the job with no new password in it and run it, so the one
-/// thing the button could do was take a password off.
 /// The add box is built up, not replaced, and a window nobody handed a job to
 /// on the command line survives the job it was asked for.
 ///
@@ -3327,30 +3294,21 @@ mod compress_tests {
     }
 }
 
+/// The password button asks before it writes.
+///
+/// It used to build the job with no new password in it and run it, so the one
+/// thing the button could do was take a password off.
 #[cfg(test)]
 mod password_tests {
     use super::*;
+    use crate::test_support::entry;
 
     fn controller(encrypted: bool) -> AppController {
         let mut controller = AppController::new(Settings::default());
         controller.state.archive = Some(std::env::temp_dir().join("arca-password-test.zip"));
         controller.state.entries = vec![arca_core::Entry {
-            name: "a.txt".into(),
-            size: 0,
-            compressed_size: 0,
-            method: arca_core::Method::Store,
-            crc32: None,
-            is_dir: false,
-            mtime: None,
-            created: None,
-            accessed: None,
-            attributes: 0,
-            offset: 0,
-            raw_name: Vec::new(),
-            utf8: true,
             encrypted,
-            zipcrypto: false,
-            aes_strength: None,
+            ..entry("a.txt", false, 1)
         }];
         controller.state.active_pane_mut().checked = vec![false];
         controller
@@ -3432,36 +3390,16 @@ mod password_tests {
 #[cfg(test)]
 mod filter_tests {
     use super::*;
-
-    fn entry(name: &str) -> arca_core::Entry {
-        arca_core::Entry {
-            raw_name: name.as_bytes().to_vec(),
-            utf8: true,
-            name: name.to_string(),
-            size: 1,
-            compressed_size: 1,
-            method: arca_core::Method::Store,
-            crc32: None,
-            is_dir: false,
-            mtime: None,
-            created: None,
-            accessed: None,
-            attributes: 0,
-            offset: 0,
-            encrypted: false,
-            zipcrypto: false,
-            aes_strength: None,
-        }
-    }
+    use crate::test_support::entry;
 
     fn searching(dir: &str, filter: &str) -> Vec<String> {
         let mut controller = AppController::new(Settings::default());
         controller.state.entries = vec![
-            entry("Game/_CommonRedist/oalinst.exe"),
-            entry("Game/_CommonRedist/dxwebsetup.exe"),
-            entry("Game/_CommonRedist/DirectX/redist.txt"),
-            entry("Game/Data/level.dat"),
-            entry("Other/redistributable.bin"),
+            entry("Game/_CommonRedist/oalinst.exe", false, 1),
+            entry("Game/_CommonRedist/dxwebsetup.exe", false, 1),
+            entry("Game/_CommonRedist/DirectX/redist.txt", false, 1),
+            entry("Game/Data/level.dat", false, 1),
+            entry("Other/redistributable.bin", false, 1),
         ];
         controller.state.active_pane_mut().directory = dir.to_string();
         controller.state.active_pane_mut().filter = filter.to_string();
@@ -3557,4 +3495,26 @@ mod compressor_tests {
             assert_eq!(controller.compressor(), expected, "{format:?}");
         }
     }
+}
+
+fn landed_whole(files: &[PathBuf]) -> bool {
+    files
+        .iter()
+        .all(|path| path.symlink_metadata().is_ok_and(|meta| meta.is_file()))
+}
+
+fn archive_seen(archive: &Path) -> Option<(u64, std::time::SystemTime)> {
+    let meta = fs::metadata(archive).ok()?;
+    Some((meta.len(), meta.modified().ok()?))
+}
+
+// Dated 1980 so that anything sweeping the temporary folder by age takes it no
+// later than the copies beside it, which carry the archive's own dates.
+fn leave_witness(path: &Path) -> std::io::Result<()> {
+    let file = fs::File::create(path)?;
+    let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(315_532_800);
+    let times = fs::FileTimes::new().set_modified(old).set_accessed(old);
+    #[cfg(windows)]
+    let times = std::os::windows::fs::FileTimesExt::set_created(times, old);
+    file.set_times(times)
 }

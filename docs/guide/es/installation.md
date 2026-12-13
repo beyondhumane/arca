@@ -31,7 +31,7 @@ Todos los archivos de todas las versiones, con su hash SHA-256, están en la [p�
 
 ### Windows
 
-Ejecuta el instalador. Está generado con Inno Setup desde `windows/arca.iss` y configura Arca junto con el menú contextual del Explorador; ver [Integración con Windows](windows-integration.md).
+Ejecuta el instalador. Es el propio de Arca, `arca-setup`, y configura Arca junto con el menú contextual del Explorador; ver [Integración con Windows](windows-integration.md).
 
 ### Paquetes de Linux
 

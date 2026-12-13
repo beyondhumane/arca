@@ -93,7 +93,7 @@ fn task_row(
     sides(
         ui,
         |ui| {
-            ui.label(RichText::new(format!("{} · {}", task.verb, task.subject)).strong());
+            ui.label(RichText::new(format!("{} \u{b7} {}", task.verb, task.subject)).strong());
         },
         |ui| {
             if task.active() {
@@ -119,7 +119,7 @@ fn task_row(
         let fraction = task.fraction();
         let count = match (task.status, task.total, task.in_bytes) {
             (TaskStatus::Queued, _, _) => s.queued_word.to_string(),
-            (_, 0, _) => format!("{}…", s.working_word),
+            (_, 0, _) => format!("{}\u{2026}", s.working_word),
             (_, total, true) => format!("{} / {}", human(task.done as u64), human(total as u64)),
             (_, total, false) => format!("{} / {total}", task.done),
         };
@@ -130,7 +130,7 @@ fn task_row(
                 let mut text = format!("{} {}", s.elapsed_word, clock(gone));
                 if !task.held() && fraction > 0.05 {
                     text.push_str(&format!(
-                        " · {} {}",
+                        " \u{b7} {} {}",
                         s.time_left,
                         clock(gone / fraction - gone)
                     ));
@@ -139,9 +139,9 @@ fn task_row(
             })
             .unwrap_or_default();
         if task.stopping() {
-            timing.push_str(&format!(" · {}", s.stopping));
+            timing.push_str(&format!(" \u{b7} {}", s.stopping));
         } else if task.held() {
-            timing.push_str(&format!(" · {}", s.paused_word));
+            timing.push_str(&format!(" \u{b7} {}", s.paused_word));
         }
         let bar = progress(
             ui,

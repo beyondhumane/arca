@@ -2,7 +2,7 @@
 
 use crate::i18n::Strings;
 use crate::tree::Row;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ThemePreference {
@@ -53,11 +53,11 @@ pub(crate) fn read_only_suffix(format: Option<Format>) -> String {
 pub(crate) fn whole_stream(format: Format) -> bool {
     matches!(
         format.container(),
-        arca_core::Container::Tar
-            | arca_core::Container::TarGz
-            | arca_core::Container::TarXz
-            | arca_core::Container::TarBz2
-            | arca_core::Container::TarZst
+        Container::Tar
+            | Container::TarGz
+            | Container::TarXz
+            | Container::TarBz2
+            | Container::TarZst
     ) || matches!(format, Format::Deb | Format::Rpm | Format::Cab)
 }
 
@@ -116,13 +116,50 @@ pub(crate) fn human(n: u64) -> String {
     }
 }
 
+pub(crate) fn name_of(p: &Path) -> String {
+    p.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// The name at the end of `p`, or the whole of it for a root such as `C:\`,
+/// which has no name of its own.
+pub(crate) fn name_or_path(p: &Path) -> String {
+    p.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| p.display().to_string())
+}
+
 pub(crate) fn archive_stem(p: &Path) -> String {
     let p = arca_core::volumes::whole_name(p);
-    let name = p
-        .file_name()
-        .map(|s| s.to_string_lossy().to_string())
-        .unwrap_or_default();
+    let name = name_of(&p);
+    if let Some(stem) = arca_rar::set_stem(&name) {
+        return stem.to_string();
+    }
     Format::split_name(&name).map_or_else(|| name.clone(), |(stem, _)| stem.to_string())
+}
+
+/// The first part of the set `p` belongs to, `p` itself for an archive in
+/// one piece. Names are compared without regard to ASCII case, as the RAR
+/// reader matches volumes.
+fn set_of(p: &Path) -> String {
+    let first = if arca_core::volumes::is_part(p) {
+        arca_core::volumes::part_path(&arca_core::volumes::whole_name(p), 1)
+    } else {
+        arca_rar::first_volume_name(p).unwrap_or_else(|| p.to_path_buf())
+    };
+    first.to_string_lossy().to_ascii_lowercase()
+}
+
+/// `archives` with one file per set: selecting every part of a split or
+/// multivolume archive means that archive once, not once per part. The first
+/// part chosen stands for its set.
+pub(crate) fn one_per_set(archives: Vec<PathBuf>) -> Vec<PathBuf> {
+    let mut seen = std::collections::HashSet::new();
+    archives
+        .into_iter()
+        .filter(|a| seen.insert(set_of(a)))
+        .collect()
 }
 
 #[derive(PartialEq, Eq, Clone, Copy)]

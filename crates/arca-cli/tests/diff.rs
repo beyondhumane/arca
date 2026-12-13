@@ -1,24 +1,14 @@
+mod common;
+
+use common::{run_in, stdout};
 use std::fs;
 use std::path::Path;
-use std::process::{Command, Output};
-
-fn arca(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_arca"))
-        .current_dir(dir)
-        .args(args)
-        .output()
-        .unwrap()
-}
-
-fn stdout(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stdout).into_owned()
-}
 
 fn create(dir: &Path, out: &str, inputs: &[&str], extra: &[&str]) {
     let mut args = vec!["create", out];
     args.extend_from_slice(inputs);
     args.extend_from_slice(extra);
-    let made = arca(dir, &args);
+    let made = run_in(dir, &args);
     assert!(
         made.status.success(),
         "{}",
@@ -46,11 +36,11 @@ fn identical_sides_exit_zero_and_print_nothing() {
         ("b.tar.gz", "c.7z"),
         ("a.zip", "a.zip"),
     ] {
-        let out = arca(dir, &["diff", a, b]);
+        let out = run_in(dir, &["diff", a, b]);
         assert_eq!(out.status.code(), Some(0), "{a} {b}");
         assert_eq!(stdout(&out), "");
     }
-    let out = arca(dir, &["diff", "--quick", "a.zip", "c.7z"]);
+    let out = run_in(dir, &["diff", "--quick", "a.zip", "c.7z"]);
     assert_eq!(out.status.code(), Some(0));
 }
 
@@ -68,7 +58,7 @@ fn every_kind_of_difference_has_its_marker_and_exit_one() {
     fs::write(dir.join("proj/README/inner"), b"inner\n").unwrap();
     create(dir, "new.zip", &["proj"], &[]);
 
-    let out = arca(dir, &["diff", "old.zip", "new.zip"]);
+    let out = run_in(dir, &["diff", "old.zip", "new.zip"]);
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(
         stdout(&out),
@@ -82,18 +72,18 @@ fn an_archive_is_compared_with_a_folder_by_what_the_folder_holds() {
     let dir = room.path();
     tree(dir);
     create(dir, "a.zip", &["proj"], &[]);
-    let out = arca(dir, &["diff", "a.zip", "."]);
+    let out = run_in(dir, &["diff", "a.zip", "."]);
     assert_eq!(out.status.code(), Some(1));
     assert!(stdout(&out).contains("+ a.zip\n"), "{}", stdout(&out));
     assert!(!stdout(&out).contains("proj/src/main.rs"));
 
     fs::create_dir(dir.join("copy")).unwrap();
-    let made = arca(dir, &["extract", "a.zip", "-o", "copy"]);
+    let made = run_in(dir, &["extract", "a.zip", "-o", "copy"]);
     assert!(made.status.success());
-    let out = arca(dir, &["diff", "a.zip", "copy"]);
+    let out = run_in(dir, &["diff", "a.zip", "copy"]);
     assert_eq!(out.status.code(), Some(0), "{}", stdout(&out));
     fs::write(dir.join("copy/proj/README"), b"read me!\n").unwrap();
-    let out = arca(dir, &["diff", "copy", "a.zip"]);
+    let out = run_in(dir, &["diff", "copy", "a.zip"]);
     assert_eq!(stdout(&out), "M proj/README\n");
     assert_eq!(out.status.code(), Some(1));
 }
@@ -107,7 +97,7 @@ fn passwords_are_given_for_each_side() {
     create(dir, "two.7z", &["proj"], &["-p", "second", "--hide-names"]);
     create(dir, "plain.zip", &["proj"], &[]);
 
-    let out = arca(dir, &["diff", "-p", "first", "one.zip", "plain.zip"]);
+    let out = run_in(dir, &["diff", "-p", "first", "one.zip", "plain.zip"]);
     assert_eq!(out.status.code(), Some(0));
     let both = [
         "diff",
@@ -118,10 +108,10 @@ fn passwords_are_given_for_each_side() {
         "one.zip",
         "two.7z",
     ];
-    assert_eq!(arca(dir, &both).status.code(), Some(0));
-    let out = arca(dir, &["diff", "-p", "first", "one.zip", "two.7z"]);
+    assert_eq!(run_in(dir, &both).status.code(), Some(0));
+    let out = run_in(dir, &["diff", "-p", "first", "one.zip", "two.7z"]);
     assert_eq!(out.status.code(), Some(2));
-    let out = arca(dir, &["diff", "one.zip", "plain.zip"]);
+    let out = run_in(dir, &["diff", "one.zip", "plain.zip"]);
     assert_eq!(out.status.code(), Some(2));
     assert!(!String::from_utf8_lossy(&out.stderr).is_empty());
 }
@@ -140,7 +130,7 @@ fn a_damaged_or_missing_side_exits_two_without_a_panic() {
         ["diff", "a.zip", "missing.zip"],
         ["diff", "a.zip", "notes.txt"],
     ] {
-        let out = arca(dir, &args);
+        let out = run_in(dir, &args);
         assert_eq!(out.status.code(), Some(2), "{args:?}");
         let err = String::from_utf8_lossy(&out.stderr);
         assert!(err.starts_with("arca: "), "{err}");
@@ -163,8 +153,8 @@ fn times_are_reported_only_when_asked_for() {
     )
     .unwrap();
     drop(file);
-    let out = arca(dir, &["diff", "a.tar", "."]);
+    let out = run_in(dir, &["diff", "a.tar", "."]);
     assert!(!stdout(&out).contains("README"));
-    let out = arca(dir, &["diff", "--times", "a.tar", "."]);
+    let out = run_in(dir, &["diff", "--times", "a.tar", "."]);
     assert!(stdout(&out).contains("m proj/README\n"), "{}", stdout(&out));
 }

@@ -181,162 +181,58 @@ pub(crate) struct Command {
 // The ones the Explorer has taught everybody (Ctrl+Shift+N, Alt+Enter, Alt+Up,
 // Alt+D, F4, Ctrl+T, Ctrl+W, Ctrl+Tab, Alt+P) mean here what they mean there.
 pub(crate) const COMMANDS: &[Command] = &[
-    Command {
-        id: "open",
-        shortcut: Shortcut::Open,
-        defaults: &["ctrl-o"],
-    },
-    Command {
-        id: "compress",
-        shortcut: Shortcut::Compress,
-        defaults: &["ctrl-n"],
-    },
-    Command {
-        id: "extract_all",
-        shortcut: Shortcut::ExtractAll,
-        defaults: &["ctrl-e"],
-    },
-    Command {
-        id: "extract_here",
-        shortcut: Shortcut::ExtractHere,
-        defaults: &["alt-w"],
-    },
-    Command {
-        id: "test",
-        shortcut: Shortcut::Test,
-        defaults: &["alt-t"],
-    },
-    Command {
-        id: "view",
-        shortcut: Shortcut::View,
-        defaults: &["f3"],
-    },
-    Command {
-        id: "refresh",
-        shortcut: Shortcut::Refresh,
-        defaults: &["f5", "ctrl-r"],
-    },
-    Command {
-        id: "filter",
-        shortcut: Shortcut::Filter,
-        defaults: &["ctrl-f"],
-    },
-    Command {
-        id: "search",
-        shortcut: Shortcut::Search,
-        defaults: &["ctrl-k"],
-    },
-    Command {
-        id: "undo",
-        shortcut: Shortcut::Undo,
-        defaults: &["ctrl-z"],
-    },
-    Command {
-        id: "invert",
-        shortcut: Shortcut::Invert,
-        defaults: &["ctrl-i"],
-    },
-    Command {
-        id: "rename",
-        shortcut: Shortcut::Rename,
-        defaults: &["f2"],
-    },
-    Command {
-        id: "new_folder",
-        shortcut: Shortcut::NewFolder,
-        defaults: &["ctrl-shift-n"],
-    },
-    Command {
-        id: "duplicate",
-        shortcut: Shortcut::Duplicate,
-        defaults: &["ctrl-d"],
-    },
-    Command {
-        id: "copy_names",
-        shortcut: Shortcut::CopyNames,
-        defaults: &["ctrl-shift-c"],
-    },
-    Command {
-        id: "properties",
-        shortcut: Shortcut::Properties,
-        defaults: &["alt-enter"],
-    },
-    Command {
-        id: "edit_path",
-        shortcut: Shortcut::EditPath,
-        defaults: &["ctrl-l", "alt-d", "f4"],
-    },
-    Command {
-        id: "up",
-        shortcut: Shortcut::Up,
-        defaults: &["alt-up"],
-    },
-    Command {
-        id: "back",
-        shortcut: Shortcut::Back,
-        defaults: &["alt-left"],
-    },
-    Command {
-        id: "forward",
-        shortcut: Shortcut::Forward,
-        defaults: &["alt-right"],
-    },
-    Command {
-        id: "context_menu",
-        shortcut: Shortcut::ContextMenu,
-        defaults: &["shift-f10"],
-    },
-    Command {
-        id: "new_tab",
-        shortcut: Shortcut::NewTab,
-        defaults: &["ctrl-t"],
-    },
-    Command {
-        id: "close_tab",
-        shortcut: Shortcut::CloseTab,
-        defaults: &["ctrl-w"],
-    },
-    Command {
-        id: "next_tab",
-        shortcut: Shortcut::CycleTab(true),
-        defaults: &["ctrl-tab", "ctrl-pagedown"],
-    },
-    Command {
-        id: "previous_tab",
-        shortcut: Shortcut::CycleTab(false),
-        defaults: &["ctrl-shift-tab", "ctrl-pageup"],
-    },
-    Command {
-        id: "preview",
-        shortcut: Shortcut::TogglePreview,
-        defaults: &["alt-p"],
-    },
-    Command {
-        id: "folders",
-        shortcut: Shortcut::ToggleFolders,
-        defaults: &[],
-    },
-    Command {
-        id: "hidden_files",
-        shortcut: Shortcut::ToggleHidden,
-        defaults: &["ctrl-h"],
-    },
-    Command {
-        id: "full_screen",
-        shortcut: Shortcut::FullScreen,
-        defaults: &["f11"],
-    },
-    Command {
-        id: "settings",
-        shortcut: Shortcut::Settings,
-        defaults: &["ctrl-comma"],
-    },
-    Command {
-        id: "shortcuts",
-        shortcut: Shortcut::Shortcuts,
-        defaults: &["f1"],
-    },
+    command("open", Shortcut::Open, &["ctrl-o"]),
+    command("compress", Shortcut::Compress, &["ctrl-n"]),
+    command("extract_all", Shortcut::ExtractAll, &["ctrl-e"]),
+    command("extract_here", Shortcut::ExtractHere, &["alt-w"]),
+    command("test", Shortcut::Test, &["alt-t"]),
+    command("view", Shortcut::View, &["f3"]),
+    command("refresh", Shortcut::Refresh, &["f5", "ctrl-r"]),
+    command("filter", Shortcut::Filter, &["ctrl-f"]),
+    command("search", Shortcut::Search, &["ctrl-k"]),
+    command("undo", Shortcut::Undo, &["ctrl-z"]),
+    command("invert", Shortcut::Invert, &["ctrl-i"]),
+    command("rename", Shortcut::Rename, &["f2"]),
+    command("new_folder", Shortcut::NewFolder, &["ctrl-shift-n"]),
+    command("duplicate", Shortcut::Duplicate, &["ctrl-d"]),
+    command("copy_names", Shortcut::CopyNames, &["ctrl-shift-c"]),
+    command("properties", Shortcut::Properties, &["alt-enter"]),
+    command("edit_path", Shortcut::EditPath, &["ctrl-l", "alt-d", "f4"]),
+    command("up", Shortcut::Up, &["alt-up"]),
+    command("back", Shortcut::Back, &["alt-left"]),
+    command("forward", Shortcut::Forward, &["alt-right"]),
+    command("context_menu", Shortcut::ContextMenu, &["shift-f10"]),
+    command("new_tab", Shortcut::NewTab, &["ctrl-t"]),
+    command("close_tab", Shortcut::CloseTab, &["ctrl-w"]),
+    command(
+        "next_tab",
+        Shortcut::CycleTab(true),
+        &["ctrl-tab", "ctrl-pagedown"],
+    ),
+    command(
+        "previous_tab",
+        Shortcut::CycleTab(false),
+        &["ctrl-shift-tab", "ctrl-pageup"],
+    ),
+    command("preview", Shortcut::TogglePreview, &["alt-p"]),
+    command("folders", Shortcut::ToggleFolders, &[]),
+    command("hidden_files", Shortcut::ToggleHidden, &["ctrl-h"]),
+    command("full_screen", Shortcut::FullScreen, &["f11"]),
+    command("settings", Shortcut::Settings, &["ctrl-comma"]),
+    command("shortcuts", Shortcut::Shortcuts, &["f1"]),
 ];
+
+const fn command(
+    id: &'static str,
+    shortcut: Shortcut,
+    defaults: &'static [&'static str],
+) -> Command {
+    Command {
+        id,
+        shortcut,
+        defaults,
+    }
+}
 
 impl Command {
     pub(crate) fn label(&self, s: &'static Strings) -> &'static str {
@@ -464,11 +360,13 @@ impl Keymap {
         if typing && chord.quiet_while_typing() {
             return None;
         }
-        let index = self
-            .chords
+        Some(COMMANDS[self.holder(chord)?].shortcut)
+    }
+
+    fn holder(&self, chord: Chord) -> Option<usize> {
+        self.chords
             .iter()
-            .position(|chords| chords.contains(&chord))?;
-        Some(COMMANDS[index].shortcut)
+            .position(|chords| chords.contains(&chord))
     }
 
     /// Gives `chord` to the command at `index` in place of its keys, and
@@ -500,10 +398,7 @@ impl Keymap {
     }
 
     fn take(&mut self, chord: Chord) -> Option<usize> {
-        let index = self
-            .chords
-            .iter()
-            .position(|chords| chords.contains(&chord))?;
+        let index = self.holder(chord)?;
         self.chords[index].retain(|held| *held != chord);
         Some(index)
     }

@@ -1,4 +1,5 @@
 use super::{COMPACT_SIZE, NORMAL_SIZE};
+use crate::tree::leaf_of;
 use crate::*;
 use std::path::PathBuf;
 
@@ -126,12 +127,7 @@ impl RowAction {
     ) -> String {
         match self.destination(row, directory) {
             Some(path) if path != directory => {
-                let leaf = path
-                    .trim_end_matches('/')
-                    .rsplit('/')
-                    .next()
-                    .unwrap_or(&path);
-                format!("{label} {}", fill(s.in_named, &[("name", leaf)]))
+                format!("{label} {}", fill(s.in_named, &[("name", leaf_of(&path))]))
             }
             _ => label.to_string(),
         }
@@ -300,29 +296,11 @@ impl RowAction {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SettingsControl {
-    LangSystem,
-    LangEn,
-    LangEs,
-    LangUk,
     ThemeSystem,
     ThemeLight,
     ThemeDark,
     Updates,
     Subfolder,
-}
-
-impl SettingsControl {
-    pub(crate) const ALL: [SettingsControl; 9] = [
-        SettingsControl::LangSystem,
-        SettingsControl::LangEn,
-        SettingsControl::LangEs,
-        SettingsControl::LangUk,
-        SettingsControl::ThemeSystem,
-        SettingsControl::ThemeLight,
-        SettingsControl::ThemeDark,
-        SettingsControl::Updates,
-        SettingsControl::Subfolder,
-    ];
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -376,48 +354,46 @@ pub(crate) fn column_text(
     s: &'static Strings,
     root: &str,
 ) -> String {
-    {
-        match column {
-            SortColumn::Name => row.label.clone(),
-            SortColumn::Size => human(row.size),
-            SortColumn::Packed => human(row.packed),
-            SortColumn::Method => {
-                if row.is_dir {
-                    format!("{} {}", row.count, s.items_word)
-                } else if row.encrypted {
-                    let scheme = if row.zipcrypto {
-                        "ZipCrypto"
-                    } else {
-                        "AES-256"
-                    };
-                    format!("{scheme} {}", row.method)
+    match column {
+        SortColumn::Name => row.label.clone(),
+        SortColumn::Size => human(row.size),
+        SortColumn::Packed => human(row.packed),
+        SortColumn::Method => {
+            if row.is_dir {
+                format!("{} {}", row.count, s.items_word)
+            } else if row.encrypted {
+                let scheme = if row.zipcrypto {
+                    "ZipCrypto"
                 } else {
-                    row.method.to_string()
-                }
+                    "AES-256"
+                };
+                format!("{scheme} {}", row.method)
+            } else {
+                row.method.to_string()
             }
-            SortColumn::Saved => format!("{:.0}%", saved_of(row) * 100.0),
-            SortColumn::Modified => when(row.mtime),
-            SortColumn::Created => when(row.created),
-            SortColumn::Accessed => when(row.accessed),
-            SortColumn::Attributes => attribute_letters(row.attributes),
-            SortColumn::Crc => {
-                if row.is_dir {
-                    "—".to_string()
-                } else {
-                    row.crc32
-                        .map(|crc| format!("{crc:08X}"))
-                        .unwrap_or_default()
-                }
+        }
+        SortColumn::Saved => format!("{:.0}%", saved_of(row) * 100.0),
+        SortColumn::Modified => when(row.mtime),
+        SortColumn::Created => when(row.created),
+        SortColumn::Accessed => when(row.accessed),
+        SortColumn::Attributes => attribute_letters(row.attributes),
+        SortColumn::Crc => {
+            if row.is_dir {
+                "—".to_string()
+            } else {
+                row.crc32
+                    .map(|crc| format!("{crc:08X}"))
+                    .unwrap_or_default()
             }
-            SortColumn::Type => arca_icons::cache_key(&row.label, row.is_dir),
-            SortColumn::Path => {
-                let folder = folder_of(&row.path);
-                folder
-                    .strip_prefix(root.trim_end_matches('/'))
-                    .map(|rest| rest.trim_start_matches('/'))
-                    .unwrap_or(folder)
-                    .to_string()
-            }
+        }
+        SortColumn::Type => arca_icons::cache_key(&row.label, row.is_dir),
+        SortColumn::Path => {
+            let folder = folder_of(&row.path);
+            folder
+                .strip_prefix(root.trim_end_matches('/'))
+                .map(|rest| rest.trim_start_matches('/'))
+                .unwrap_or(folder)
+                .to_string()
         }
     }
 }
@@ -468,8 +444,6 @@ pub(crate) enum OverflowAction {
     Comment,
     Repair,
 }
-
-/// A selection being drawn by pulling across the list.
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Shortcut {

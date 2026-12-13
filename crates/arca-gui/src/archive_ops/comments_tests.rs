@@ -1,25 +1,7 @@
 use super::*;
 use crate::i18n::{strings, Lang};
-use crate::test_support::Room;
+use crate::test_support::{commented_zip, run, Room};
 use arca_zip::ZipArchive;
-
-const GO: &(dyn Fn(usize, usize, &str) -> bool + Sync) = &|_, _, _| true;
-
-fn run(job: Job) -> std::result::Result<String, String> {
-    run_job_blocking(job, strings(Lang::En), GO, &|_| Answer::Cancel)
-}
-
-fn zip(room: &Room, name: &str) -> PathBuf {
-    let path = room.path(name);
-    let mut w = arca_zip::ZipWriter::new(fs::File::create(&path).unwrap());
-    for (entry, data) in [("a.txt", &b"first file"[..]), ("dir/b.txt", b"second file")] {
-        w.add(entry, data, Codec::Deflate, Level::NORMAL, None)
-            .unwrap();
-    }
-    w.set_comment("antes".as_bytes()).unwrap();
-    w.finish().unwrap();
-    path
-}
 
 fn comment_job(archive: &Path, entry: Option<&str>, text: &str) -> Job {
     Job::Comment {
@@ -33,7 +15,7 @@ fn comment_job(archive: &Path, entry: Option<&str>, text: &str) -> Job {
 #[test]
 fn a_comment_job_rewrites_the_zip_and_keeps_the_old_one_for_undo() {
     let room = Room::new();
-    let archive = zip(&room, "c.zip");
+    let archive = commented_zip(&room, "c.zip");
     let before = fs::read(&archive).unwrap();
     assert_eq!(
         run(comment_job(

@@ -1,11 +1,11 @@
+use super::compare::Reports;
 use super::{worker_notify, AppAction, AppController, Message, Task};
-use crate::{archive_stem, collect_files, detect, fill};
+use crate::{archive_stem, collect_files, detect, fill, name_or_path};
 use arca_core::hash::Algorithm;
 use arca_core::{Entry, Error, Result};
 use rayon::prelude::*;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{channel, Receiver};
 
 type Notify<'a> = arca_compare::Notify<'a>;
 
@@ -57,11 +57,7 @@ impl Checksums {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct ChecksumState {
-    jobs: Vec<Receiver<Checksums>>,
-    shown: Vec<Checksums>,
-}
+pub(crate) type ChecksumState = Reports<Checksums>;
 
 /// A failure that belongs to one file goes in its row; a stop ends the task.
 fn row(name: &str, sums: Result<Vec<String>>) -> Result<Checksum> {
@@ -136,8 +132,7 @@ impl AppController {
             return;
         };
         let s = self.s();
-        let (report, reports) = channel();
-        self.checksums.jobs.push(reports);
+        let report = self.checksums.sender();
         let source = subject.clone();
         let task = Task::new(
             s.computing_checksums,
@@ -162,14 +157,9 @@ impl AppController {
     fn disk_checksums(&self) -> Option<(String, Vec<PathBuf>, usize, Work)> {
         let roots = self.selected_disk_paths();
         let folder = roots.first()?.parent()?;
-        let subject = folder
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_else(|| folder.display().to_string());
-        let reads = roots.clone();
         Some((
-            subject,
-            reads,
+            name_or_path(folder),
+            roots.clone(),
             0,
             Box::new(move |notify| hash_files(&roots, notify)),
         ))
@@ -202,50 +192,31 @@ impl AppController {
     }
 
     pub(crate) fn poll_checksums(&mut self) {
-        let state = &mut self.checksums;
-        state.jobs.retain(|rx| match rx.try_recv() {
-            Ok(found) => {
-                state.shown.push(found);
-                false
-            }
-            Err(std::sync::mpsc::TryRecvError::Empty) => true,
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => false,
-        });
+        self.checksums.poll();
     }
 
     pub(crate) fn checksums(&self) -> Option<&Checksums> {
-        self.checksums.shown.first()
+        self.checksums.first()
     }
 
     pub(crate) fn checksums_mut(&mut self) -> Option<&mut Checksums> {
-        self.checksums.shown.first_mut()
+        self.checksums.first_mut()
     }
 
     pub(crate) fn close_checksums(&mut self) {
-        if !self.checksums.shown.is_empty() {
-            self.checksums.shown.remove(0);
-        }
+        self.checksums.close_first();
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::controller::jobs_tests::settle;
+    use crate::test_support::GO;
     use crate::Settings;
     use arca_core::{Codec, Level};
-    use std::time::{Duration, Instant};
 
     const ABC: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
-
-    fn settle(app: &mut AppController) {
-        let deadline = Instant::now() + Duration::from_secs(30);
-        while app.state.busy || app.working() {
-            assert!(Instant::now() < deadline, "tasks did not finish");
-            app.receive();
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        app.receive();
-    }
 
     fn zip(dir: &Path) -> PathBuf {
         let mut sources = Vec::new();
@@ -262,7 +233,7 @@ mod tests {
             });
         }
         let archive = dir.join("sums.zip");
-        arca_zip::create_zip(&archive, &sources, 1, None, &|_, _, _| true).unwrap();
+        arca_zip::create_zip(&archive, &sources, 1, None, GO).unwrap();
         archive
     }
 
@@ -315,16 +286,14 @@ mod tests {
     fn a_damaged_entry_is_a_row_with_its_error_and_a_stop_is_a_stop() {
         let room = tempfile::tempdir().unwrap();
         let archive = zip(room.path());
-        let entries = crate::list_entries(&archive, None, &|_, _, _| true)
-            .unwrap()
-            .0;
+        let entries = crate::list_entries(&archive, None, GO).unwrap().0;
         let mut data = std::fs::read(&archive).unwrap();
         let at = data.windows(9).position(|w| w == b"123456789").unwrap();
         data[at] ^= 0xff;
         let damaged = room.path().join("damaged.zip");
         std::fs::write(&damaged, &data).unwrap();
         let wanted = vec![true; entries.len()];
-        let rows = hash_entries(&damaged, &entries, &wanted, None, &|_, _, _| true).unwrap();
+        let rows = hash_entries(&damaged, &entries, &wanted, None, GO).unwrap();
         assert_eq!(rows.len(), 2);
         assert!(rows.iter().any(|row| row.sums.is_err()));
         assert!(matches!(
@@ -340,7 +309,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("sub")).unwrap();
         std::fs::write(dir.join("sub/abc.txt"), b"abc").unwrap();
         std::fs::write(dir.join("top.txt"), b"abc").unwrap();
-        let rows = hash_files(&[dir.join("sub"), dir.join("top.txt")], &|_, _, _| true).unwrap();
+        let rows = hash_files(&[dir.join("sub"), dir.join("top.txt")], GO).unwrap();
         let names: Vec<_> = rows.iter().map(|row| row.name.as_str()).collect();
         assert_eq!(names, ["sub/abc.txt", "top.txt"]);
         assert!(rows.iter().all(|row| row.sums.as_ref().unwrap()[2] == ABC));

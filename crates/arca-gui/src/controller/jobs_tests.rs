@@ -1,17 +1,80 @@
 use super::jobs::Work;
 use super::*;
-use crate::test_support::Room;
+use crate::test_support::{Room, GO};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::Duration;
 
-fn settle(app: &mut AppController) {
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while app.state.busy || app.working() {
-        assert!(Instant::now() < deadline, "tasks did not finish");
-        app.receive();
-        std::thread::sleep(Duration::from_millis(5));
+pub(super) fn settle(app: &mut AppController) {
+    settle_within(app, Duration::from_secs(60));
+}
+
+/// Runs the window's loop until no listing, task, vault change or preview is
+/// under way, and fails if that takes longer than `wait`.
+pub(super) fn settle_within(app: &mut AppController, wait: Duration) {
+    let deadline = Instant::now() + wait;
+    while app.state.busy
+        || app.working()
+        || app.vault_busy()
+        || app.state.preview.status == PreviewStatus::Loading
+    {
+        assert!(!app.receive());
+        assert!(Instant::now() < deadline, "the window did not settle");
+        std::thread::sleep(Duration::from_millis(2));
     }
-    app.receive();
+}
+
+/// Every change that rewrites an archive in place, aimed at `name` in it.
+pub(super) fn every_edit(archive: &Path, name: &str) -> [Job; 6] {
+    let archive = archive.to_path_buf();
+    [
+        Job::Password {
+            archive: archive.clone(),
+            current: None,
+            new: Some("no".into()),
+        },
+        Job::Delete {
+            archive: archive.clone(),
+            names: vec![name.into()],
+            password: None,
+        },
+        Job::Rename {
+            archive: archive.clone(),
+            from: name.into(),
+            to: format!("new-{name}"),
+            folder: false,
+            password: None,
+        },
+        Job::Move {
+            archive: archive.clone(),
+            moves: vec![(name.into(), format!("folder/{name}"))],
+            password: None,
+        },
+        Job::NewFolder {
+            archive: archive.clone(),
+            name: "new/".into(),
+            password: None,
+        },
+        Job::Add {
+            archive,
+            inputs: vec![],
+            dir: String::new(),
+            codec: Codec::Store,
+            level: Level::STORE,
+            password: None,
+        },
+    ]
+}
+
+/// Runs every edit of `archive` and checks each one fails with all of
+/// `words` in its error, leaving the file as it was.
+pub(super) fn refuses_every_edit(archive: &Path, name: &str, words: &[&str]) {
+    let before = fs::read(archive).unwrap();
+    for job in every_edit(archive, name) {
+        let result = run_job_blocking(job, strings(crate::i18n::Lang::En), GO, &|_| Answer::Cancel);
+        let error = result.unwrap_err();
+        assert!(words.iter().all(|word| error.contains(word)), "{error}");
+        assert_eq!(fs::read(archive).unwrap(), before);
+    }
 }
 
 fn settle_until(app: &mut AppController, mut ready: impl FnMut(&AppController) -> bool) {
@@ -128,7 +191,7 @@ fn dragging_out_of_an_archive_carries_the_dragged_rows_not_the_selection() {
         crate::Format::Zip,
         Codec::Deflate,
         Level::NORMAL,
-        &|_, _, _| true,
+        GO,
         (None, false),
     )
     .unwrap();
@@ -350,7 +413,7 @@ fn two_real_extractions_finish_with_their_own_results() {
         Format::Zip,
         Codec::Deflate,
         Level::NORMAL,
-        &|_, _, _| true,
+        GO,
         (None, false),
     )
     .unwrap();
@@ -446,6 +509,8 @@ fn a_cut_that_has_not_been_pasted_can_be_taken_back() {
         archive: PathBuf::from("/tmp/cut.zip"),
         paths: vec![PathBuf::from(format!("/tmp/clip/{name}"))],
         names: vec![name.into()],
+        witness: PathBuf::from("/tmp/clip.cut"),
+        seen: None,
     };
     app.state.cut_names.insert("a.txt".into());
     app.state.cut_pending = Some(cut("a.txt"));
@@ -474,6 +539,8 @@ fn only_the_copy_that_staged_a_cut_can_arm_it() {
         archive: PathBuf::from("/tmp/cut.zip"),
         paths: vec![PathBuf::from("/tmp/clip/a.txt")],
         names: vec!["a.txt".into()],
+        witness: PathBuf::from("/tmp/clip.cut"),
+        seen: None,
     };
     let (older, release, started) = gate();
     let older = app.enqueue(Task::new("Cut", "old", older));
@@ -511,6 +578,8 @@ fn a_cut_that_never_reached_the_clipboard_stops_fading_its_rows() {
             archive: PathBuf::from("/tmp/cut.zip"),
             paths: vec![PathBuf::from("/tmp/clip/a.txt")],
             names: vec!["a.txt".into()],
+            witness: PathBuf::from("/tmp/clip.cut"),
+            seen: None,
         },
     ));
     settle(&mut app);
@@ -531,6 +600,8 @@ fn taking_back_a_cut_still_being_prepared_stops_it() {
             archive: PathBuf::from("/tmp/cut.zip"),
             paths: vec![PathBuf::from("/tmp/clip/a.txt")],
             names: vec!["a.txt".into()],
+            witness: PathBuf::from("/tmp/clip.cut"),
+            seen: None,
         },
     ));
     assert!(app.cancel_cut().is_some());
@@ -549,6 +620,8 @@ fn leaving_for_the_disk_forgets_a_cut_out_of_the_archive() {
         archive: PathBuf::from("/tmp/cut.zip"),
         paths: vec![PathBuf::from("/tmp/clip/a.txt")],
         names: vec!["a.txt".into()],
+        witness: PathBuf::from("/tmp/clip.cut"),
+        seen: None,
     });
     app.browse_disk(&room.0);
     assert!(app.state.cut_pending.is_none());
@@ -578,12 +651,11 @@ fn a_tar_made_in_the_window_keeps_the_dates_of_its_files() {
             format,
             arca_core::Codec::Deflate,
             arca_core::Level::NORMAL,
-            &|_, _, _| true,
+            GO,
             (None, false),
         )
         .unwrap();
-        let (entries, _) =
-            crate::archive_ops::list_entries(&archive, None, &|_, _, _| true).unwrap();
+        let (entries, _) = crate::archive_ops::list_entries(&archive, None, GO).unwrap();
         let entry = entries.iter().find(|e| e.name.ends_with("a.txt")).unwrap();
         assert_eq!(entry.mtime, Some(1_600_000_000), "{format:?}");
     }
@@ -604,7 +676,7 @@ fn a_compressed_tar_says_how_much_its_file_saved() {
         Format::TarXz,
         arca_core::Codec::Deflate,
         arca_core::Level::NORMAL,
-        &|_, _, _| true,
+        GO,
         (None, false),
     )
     .unwrap();
@@ -716,7 +788,7 @@ fn an_edit_can_still_be_undone_after_the_archive_is_read_again() {
         crate::Format::Zip,
         Codec::Deflate,
         Level::NORMAL,
-        &|_, _, _| true,
+        GO,
         (None, false),
     )
     .unwrap();
@@ -757,7 +829,7 @@ fn edited_archive(room: &Room) -> (AppController, PathBuf) {
         crate::Format::Zip,
         Codec::Deflate,
         Level::NORMAL,
-        &|_, _, _| true,
+        GO,
         (None, false),
     )
     .unwrap();
@@ -843,7 +915,7 @@ fn an_edit_that_failed_offers_nothing_to_undo() {
         crate::Format::Zip,
         Codec::Deflate,
         Level::NORMAL,
-        &|_, _, _| true,
+        GO,
         (None, false),
     )
     .unwrap();
@@ -891,7 +963,7 @@ fn opening_an_archive_can_be_given_up_on() {
         crate::Format::Zip,
         Codec::Deflate,
         Level::NORMAL,
-        &|_, _, _| true,
+        GO,
         (None, false),
     )
     .unwrap();
@@ -929,4 +1001,239 @@ fn stopping_a_task_that_waits_on_a_question_lets_it_go() {
     );
     settle(&mut app);
     assert_eq!(status(&app, asking), TaskStatus::Stopped);
+}
+
+fn tick(app: &mut AppController, picked: &[usize]) {
+    let count = app.state.entries.len();
+    app.state.active_pane_mut().checked = (0..count).map(|i| picked.contains(&i)).collect();
+}
+
+fn position(app: &AppController, name: &str) -> usize {
+    app.state
+        .entries
+        .iter()
+        .position(|entry| entry.name == name)
+        .unwrap()
+}
+
+#[test]
+fn a_cut_is_not_armed_when_taking_out_by_name_would_take_more_than_lands() {
+    let room = Room::new();
+    let archive = room.path("names.zip");
+    let mut w = arca_zip::ZipWriter::new(fs::File::create(&archive).unwrap());
+    for (name, data) in [
+        ("dup.txt", &b"first"[..]),
+        ("dup.txt", b"second"),
+        ("Case.txt", b"upper"),
+        ("case.txt", b"lower"),
+        ("10:30.log", b"colon"),
+        ("10_30.log", b"underscore"),
+        ("alone.txt", b"alone"),
+    ] {
+        w.add(name, data, Codec::Store, Level::STORE, None).unwrap();
+    }
+    w.finish().unwrap();
+    let mut app = AppController::new(Settings::default());
+    app.open_with_password(archive, None);
+    settle(&mut app);
+    let dir = room.path("clip");
+    let at = |app: &AppController, name| position(app, name);
+
+    let alone = at(&app, "alone.txt");
+    tick(&mut app, &[alone]);
+    assert!(app.cut_lands_whole(&dir));
+
+    let dup = at(&app, "dup.txt");
+    tick(&mut app, &[dup]);
+    assert!(!app.cut_lands_whole(&dir), "the other dup.txt would go too");
+
+    let cases = [at(&app, "Case.txt"), at(&app, "case.txt")];
+    tick(&mut app, &cases);
+    assert_eq!(
+        app.cut_lands_whole(&dir),
+        cfg!(not(any(windows, target_os = "macos")))
+    );
+    tick(&mut app, &cases[..1]);
+    assert!(app.cut_lands_whole(&dir));
+
+    let colons = [at(&app, "10:30.log"), at(&app, "10_30.log")];
+    tick(&mut app, &colons);
+    assert_eq!(app.cut_lands_whole(&dir), cfg!(not(windows)));
+}
+
+fn tar_header(name: &str, kind: u8, size: usize, link: &str) -> Vec<u8> {
+    let mut h = vec![0u8; 512];
+    h[..name.len()].copy_from_slice(name.as_bytes());
+    h[100..107].copy_from_slice(b"0000644");
+    h[108..115].copy_from_slice(b"0000000");
+    h[116..123].copy_from_slice(b"0000000");
+    h[124..135].copy_from_slice(format!("{size:011o}").as_bytes());
+    h[136..147].copy_from_slice(b"00000000000");
+    h[156] = kind;
+    h[157..157 + link.len()].copy_from_slice(link.as_bytes());
+    h[257..263].copy_from_slice(b"ustar\0");
+    h[263..265].copy_from_slice(b"00");
+    h[148..156].fill(b' ');
+    let sum: u32 = h.iter().map(|&b| u32::from(b)).sum();
+    h[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+    h
+}
+
+#[test]
+fn a_cut_of_a_link_stays_a_copy_because_it_never_lands_as_a_file() {
+    let room = Room::new();
+    let archive = room.path("links.tar");
+    let mut tar = tar_header("a.txt", b'0', 5, "");
+    tar.extend(b"hello");
+    tar.resize(1024, 0);
+    tar.extend(tar_header("link.txt", b'2', 0, "a.txt"));
+    tar.resize(tar.len() + 1024, 0);
+    fs::write(&archive, tar).unwrap();
+    let mut app = AppController::new(Settings::default());
+    app.open_with_password(archive.clone(), None);
+    settle(&mut app);
+    for (name, whole) in [("a.txt", true), ("link.txt", false)] {
+        let dir = room.path(&format!("clip-{whole}"));
+        let picked = position(&app, name);
+        tick(&mut app, &[picked]);
+        assert!(app.cut_lands_whole(&dir));
+        let wanted = app.state.active_pane().checked.clone();
+        let _ = extract(&archive, &dir, &wanted, GO, &|_| Answer::Replace, None);
+        assert_eq!(
+            super::landed_whole(&app.picked_files(&dir)),
+            whole,
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_cut_only_takes_entries_out_when_the_paste_and_nothing_else_took_the_copies() {
+    let room = Room::new();
+    let source = room.path("source");
+    fs::create_dir_all(&source).unwrap();
+    fs::write(source.join("a.txt"), b"first").unwrap();
+    fs::write(source.join("b.txt"), b"second").unwrap();
+    let make = |name: &str| {
+        let archive = room.path(name);
+        crate::archive_ops::compress(
+            &archive,
+            std::slice::from_ref(&source),
+            crate::Format::Zip,
+            Codec::Deflate,
+            Level::NORMAL,
+            GO,
+            (None, false),
+        )
+        .unwrap();
+        archive
+    };
+    // The witness swept away with the copies, the archive changed since,
+    // and a real paste.
+    for (case, witnessed, changed, taken) in [
+        ("swept", false, false, false),
+        ("changed", true, true, false),
+        ("pasted", true, false, true),
+    ] {
+        let archive = make(&format!("{case}.zip"));
+        let mut app = AppController::new(Settings::default());
+        app.open_with_password(archive.clone(), None);
+        settle(&mut app);
+        let before = app.state.entries.len();
+        let name = app.state.entries[position(&app, "source/a.txt")]
+            .name
+            .clone();
+        let witness = room.path(&format!("{case}.cut"));
+        if witnessed {
+            super::leave_witness(&witness).unwrap();
+        }
+        let seen = super::archive_seen(&archive);
+        if changed {
+            let mut file = fs::OpenOptions::new().append(true).open(&archive).unwrap();
+            std::io::Write::write_all(&mut file, b"x").unwrap();
+        }
+        app.state.cut_names.insert(name.clone());
+        app.state.cut_pending = Some(Cut {
+            archive: archive.clone(),
+            paths: vec![room.path(&format!("{case}-gone/a.txt"))],
+            names: vec![name],
+            witness,
+            seen,
+        });
+        app.cut_landed();
+        settle(&mut app);
+        assert!(app.state.cut_pending.is_none(), "{case}");
+        let after = app.state.entries.len();
+        assert_eq!(after < before, taken, "{case}: {before} -> {after}");
+    }
+}
+
+// Ctrl+X, then a paste the way the Explorer does it: the files on the
+// clipboard are moved out of the folder Arca put them in.
+#[cfg(windows)]
+#[test]
+#[ignore = "takes over the system clipboard"]
+fn a_cut_pasted_by_the_explorer_lands_whole_and_leaves_the_archive() {
+    let room = Room::new();
+    let dest = room.path("dest");
+    fs::create_dir_all(&dest).unwrap();
+    let paste = || {
+        let (paths, cut) = crate::clipboard::taken();
+        for path in &paths {
+            fs::rename(path, dest.join(path.file_name().unwrap())).unwrap();
+        }
+        cut
+    };
+
+    let source = room.path("source");
+    fs::create_dir_all(&source).unwrap();
+    fs::write(source.join("a.txt"), b"first").unwrap();
+    fs::write(source.join("b.txt"), b"second").unwrap();
+    let archive = room.path("cut.zip");
+    crate::archive_ops::compress(
+        &archive,
+        std::slice::from_ref(&source),
+        crate::Format::Zip,
+        Codec::Deflate,
+        Level::NORMAL,
+        GO,
+        (None, false),
+    )
+    .unwrap();
+    let mut app = AppController::new(Settings::default());
+    app.open_with_password(archive.clone(), None);
+    settle(&mut app);
+    let picked = position(&app, "source/a.txt");
+    tick(&mut app, &[picked]);
+    app.copy_to_clipboard(true);
+    settle(&mut app);
+    assert!(app.state.cut_pending.is_some(), "{}", app.state.notice);
+    assert!(paste());
+    app.cut_landed();
+    settle(&mut app);
+    assert_eq!(fs::read(dest.join("a.txt")).unwrap(), b"first");
+    let names: Vec<_> = app.state.entries.iter().map(|e| e.name.clone()).collect();
+    assert!(!names.contains(&"source/a.txt".to_string()), "{names:?}");
+    assert!(names.contains(&"source/b.txt".to_string()), "{names:?}");
+
+    let dup = room.path("dup.zip");
+    let mut w = arca_zip::ZipWriter::new(fs::File::create(&dup).unwrap());
+    for data in [&b"one"[..], b"two"] {
+        w.add("dup.txt", data, Codec::Store, Level::STORE, None)
+            .unwrap();
+    }
+    w.finish().unwrap();
+    app.open_with_password(dup.clone(), None);
+    settle(&mut app);
+    tick(&mut app, &[0]);
+    app.copy_to_clipboard(true);
+    settle(&mut app);
+    assert!(app.state.cut_pending.is_none());
+    let s = crate::i18n::strings(crate::i18n::Lang::En);
+    assert_eq!(app.state.notice, s.cut_kept_as_copy);
+    assert!(!paste(), "a cut that is kept a copy asks the shell to copy");
+    app.cut_landed();
+    settle(&mut app);
+    assert_eq!(app.state.entries.len(), 2);
+    crate::clipboard::clear();
 }

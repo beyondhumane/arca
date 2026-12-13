@@ -1,18 +1,6 @@
+use super::jobs_tests::settle;
 use super::*;
 use crate::test_support::Room;
-
-fn settle(controller: &mut AppController) {
-    let end = Instant::now() + std::time::Duration::from_secs(30);
-    while controller.state.busy
-        || controller.working()
-        || controller.state.preview.status == PreviewStatus::Loading
-    {
-        assert!(!controller.receive());
-        controller.poll_preview();
-        assert!(Instant::now() < end, "worker did not complete");
-        std::thread::sleep(std::time::Duration::from_millis(2));
-    }
-}
 
 #[test]
 fn hidden_headers_retry_without_listing_and_cancel_cleanly() {

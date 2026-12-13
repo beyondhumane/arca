@@ -18,6 +18,7 @@
 //! without asking) and three `u32`-length UTF-8 strings: label, mask, password.
 
 use crate::controller::matches_mask;
+use crate::model::name_of;
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::Aes256Gcm;
 use sha2::{Digest, Sha256};
@@ -327,10 +328,7 @@ pub(crate) fn rank(mask: &str, archive: &Path) -> Option<(u8, usize)> {
             .map_or_else(|| rest.to_string(), |share| format!("//{share}")),
         None => whole,
     };
-    let name = archive
-        .file_name()
-        .map(|n| n.to_string_lossy().to_string())
-        .unwrap_or_default();
+    let name = name_of(archive);
     masks
         .iter()
         .filter_map(|mask| {
@@ -647,6 +645,7 @@ impl Keyring {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::Room;
 
     fn entry(label: &str, mask: &str, password: &str, auto: bool) -> Saved {
         Saved {
@@ -656,10 +655,6 @@ mod tests {
             auto,
             session: false,
         }
-    }
-
-    fn room() -> crate::test_support::Room {
-        crate::test_support::Room::new()
     }
 
     fn sealed(entries: &[Saved], master: &str) -> Vec<u8> {
@@ -675,7 +670,7 @@ mod tests {
 
     #[test]
     fn whether_the_file_is_there_is_not_asked_of_the_disk_every_time() {
-        let room = room();
+        let room = Room::new();
         let file = room.path("passwords.vault");
         let mut keyring = Keyring::cheap(file.clone());
         assert!(!keyring.has_file());
@@ -767,7 +762,7 @@ mod tests {
 
     #[test]
     fn a_new_vault_uses_the_standard_cost() {
-        let room = room();
+        let room = Room::new();
         let mut keyring = Keyring::at(Some(room.path("passwords.vault")));
         keyring.create("master").unwrap();
         let bytes = std::fs::read(room.path("passwords.vault")).unwrap();
@@ -783,7 +778,7 @@ mod tests {
 
     #[test]
     fn the_keyring_keeps_only_what_is_not_for_the_session() {
-        let room = room();
+        let room = Room::new();
         let file = room.path("passwords.vault");
         let mut keyring = Keyring::cheap(file.clone());
         let mut early = entry("early", "", "before-master", true);
@@ -824,7 +819,7 @@ mod tests {
 
     #[test]
     fn a_damaged_vault_is_never_written_over() {
-        let room = room();
+        let room = Room::new();
         let file = room.path("passwords.vault");
         let mut keyring = Keyring::cheap(file.clone());
         keyring.create("master").unwrap();
@@ -855,7 +850,7 @@ mod tests {
 
     #[test]
     fn the_vault_locks_itself_after_a_while_unused() {
-        let room = room();
+        let room = Room::new();
         let mut keyring = Keyring::cheap(room.path("passwords.vault"));
         keyring.create("master").unwrap();
         keyring.add(entry("a", "", "kept", true)).unwrap();

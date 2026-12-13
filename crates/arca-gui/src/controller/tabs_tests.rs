@@ -1,14 +1,6 @@
+use super::jobs_tests::settle;
 use super::*;
-use crate::test_support::Room;
-
-fn settle(controller: &mut AppController) {
-    let end = Instant::now() + std::time::Duration::from_secs(60);
-    while controller.state.busy || controller.working() {
-        assert!(!controller.receive());
-        assert!(Instant::now() < end, "worker did not complete");
-        std::thread::sleep(std::time::Duration::from_millis(2));
-    }
-}
+use crate::test_support::{Room, GO};
 
 fn shown(controller: &AppController) -> Vec<String> {
     controller
@@ -32,7 +24,7 @@ fn zip(room: &Room, name: &str, files: &[&str]) -> PathBuf {
         Format::Zip,
         Codec::Deflate,
         Level::FAST,
-        &|_, _, _| true,
+        GO,
         (None, false),
     )
     .unwrap();

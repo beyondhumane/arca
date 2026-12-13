@@ -272,17 +272,12 @@ jobs:
           else
             echo "No signing certificate: the Windows 11 menu needs Developer Mode"
           fi
-          # Inno Setup ships with the windows runner image, but not being able
-          # to build the installer is not something to discover in a release.
-          ISCC="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
-          if [ ! -f "$ISCC" ]; then
-            choco install innosetup -y --no-progress
-          fi
-          "$ISCC" \
-            //DVersion=$VERSION \
-            "//DBinDir=..\\target\\${{ matrix.target }}\\release" \
-            "//DShellDir=arca-shell\\target\\${{ matrix.target }}\\release" \
-            windows/arca.iss
+          # arca-setup, the installer with Arca's own window. It packs the
+          # binaries built above for this target, and the signed .msix when
+          # there is one; Inno's windows/arca.iss stays only until it is
+          # retired (docs/plans/custom-installer.md).
+          pwsh -NoProfile -File windows/build-setup.ps1 \
+            -Target ${{ matrix.target }} -Version "$VERSION"
           ls -la dist
           FILE=$(ls dist/arca-setup-*.exe)
           sha256sum "$FILE" | sed 's#dist/##' >> "dist/$(basename "$FILE").sha256"

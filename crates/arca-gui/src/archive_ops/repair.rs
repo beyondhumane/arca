@@ -2,18 +2,16 @@
 //! only read, and the new one takes its name only once it reads back.
 
 use super::edit::Packed;
-use super::{open_source, BUF};
+use super::{beside, open_source, source_with, synced, Notify, BUF};
 use crate::i18n::Strings;
-use crate::{detect, fill, Format};
+use crate::{detect, fill, name_of, Format};
 use arca_core::volumes::{refuse_existing, staged_new};
 use arca_core::{Error, Level, Result};
 use arca_tar::{TarReader, TarWriter};
 use arca_zip::ZipArchive;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, BufReader, BufWriter, Read};
+use std::io::{self, BufReader, BufWriter};
 use std::path::{Path, PathBuf};
-
-type Notify<'a> = &'a (dyn Fn(usize, usize, &str) -> bool + Sync);
 
 /// Whether a damaged archive of this format can be repaired.
 pub(crate) fn repairable(format: Format) -> bool {
@@ -34,10 +32,7 @@ pub(crate) fn repairable(format: Format) -> bool {
 /// when that is taken.
 pub(crate) fn repaired_name(archive: &Path, word: &str) -> PathBuf {
     let whole = arca_core::volumes::whole_name(archive);
-    let name = whole
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
+    let name = name_of(&whole);
     let (stem, suffix) = match Format::split_name(&name) {
         Some((stem, _)) => (
             name[..stem.len()].to_string(),
@@ -61,12 +56,6 @@ pub(crate) fn repaired_name(archive: &Path, word: &str) -> PathBuf {
     }
 }
 
-fn beside(out: &Path, tag: &str) -> PathBuf {
-    let mut name = out.file_name().unwrap_or_default().to_os_string();
-    name.push(tag);
-    out.with_file_name(name)
-}
-
 /// Repairs `archive` into `out`. Gives back what to tell, and the file
 /// written, which is nothing when there was nothing to repair.
 pub(crate) fn repair(
@@ -80,10 +69,7 @@ pub(crate) fn repair(
         .filter(|f| repairable(*f))
         .ok_or_else(|| s.repair_cannot.to_string())?;
     refuse_existing(archive, out).map_err(|e| e.to_string())?;
-    let name = out
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
+    let name = name_of(out);
     let done = |kept: usize, lost: u64| {
         fill(
             s.repair_done,
@@ -144,9 +130,7 @@ fn zip(archive: &Path, temp: &Path, notify: Notify<'_>) -> Result<(usize, u64, u
     let source = BufReader::with_capacity(BUF, arca_core::volumes::open(archive)?);
     let sink = BufWriter::with_capacity(BUF, File::create(temp)?);
     let (sink, report) = arca_zip::repair_with(source, sink, notify)?;
-    sink.into_inner()
-        .map_err(|e| Error::Io(e.into_error()))?
-        .sync_all()?;
+    synced(sink)?;
     if report.recovered.is_empty() {
         return Err(Error::Format("no entry could be recovered".into()));
     }
@@ -170,17 +154,6 @@ fn zip(archive: &Path, temp: &Path, notify: Notify<'_>) -> Result<(usize, u64, u
     ))
 }
 
-fn salvage_source(archive: &Path, format: Format) -> Result<Box<dyn Read>> {
-    if arca_stream::handles(format) {
-        return Ok(arca_stream::open_salvage(archive, format)?);
-    }
-    let file = BufReader::with_capacity(BUF, arca_core::volumes::open(archive)?);
-    Ok(match format {
-        Format::TarGz => Box::new(flate2::read::MultiGzDecoder::new(file)),
-        _ => Box::new(file),
-    })
-}
-
 fn tar(
     archive: &Path,
     temp: &Path,
@@ -189,7 +162,7 @@ fn tar(
 ) -> Result<arca_tar::Salvaged> {
     let spool = beside(temp, ".spool");
     let result = (|| -> Result<arca_tar::Salvaged> {
-        let source = salvage_source(archive, format)?;
+        let source = source_with(archive, format, arca_stream::open_salvage)?;
         let mut held = OpenOptions::new()
             .read(true)
             .write(true)
@@ -205,11 +178,7 @@ fn tar(
             notify(i - 1, i, name)
         })?;
         drop(held);
-        w.finish()?
-            .finish()?
-            .into_inner()
-            .map_err(|e| Error::Io(e.into_error()))?
-            .sync_all()?;
+        synced(w.finish()?.finish()?)?;
         Ok(report)
     })();
     let _ = fs::remove_file(&spool);

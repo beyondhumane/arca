@@ -1,12 +1,6 @@
-use std::ffi::OsStr;
-use std::process::{Command, Output};
+mod common;
 
-fn run(args: &[&OsStr]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_arca"))
-        .args(args)
-        .output()
-        .unwrap()
-}
+use common::{names, run};
 
 fn central_directory_at(buf: &[u8]) -> usize {
     buf.windows(4)
@@ -100,15 +94,6 @@ fn repair_refuses_to_write_over_its_input_or_to_a_non_zip() {
         "nothing recovered must leave nothing behind"
     );
     assert!(std::fs::read_dir(dir.path()).unwrap().count() == 1);
-}
-
-fn names(dir: &std::path::Path) -> Vec<std::ffi::OsString> {
-    let mut names: Vec<_> = std::fs::read_dir(dir)
-        .unwrap()
-        .map(|e| e.unwrap().file_name())
-        .collect();
-    names.sort();
-    names
 }
 
 #[test]

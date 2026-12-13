@@ -1,31 +1,11 @@
+mod common;
+
+use common::{crc32, run, stderr};
 use std::path::Path;
-use std::process::{Command, Output};
 
 const CONTAINERS: [&str; 11] = [
     "apk", "aar", "jar", "war", "ear", "epub", "cbz", "xpi", "whl", "nupkg", "ipa",
 ];
-
-fn run(args: &[&std::ffi::OsStr]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_arca"))
-        .args(args)
-        .output()
-        .unwrap()
-}
-
-fn stderr(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stderr).into_owned()
-}
-
-fn crc32(data: &[u8]) -> u32 {
-    let mut crc = !0u32;
-    for byte in data {
-        crc ^= u32::from(*byte);
-        for _ in 0..8 {
-            crc = (crc >> 1) ^ (0xEDB8_8320 & (crc & 1).wrapping_neg());
-        }
-    }
-    !crc
-}
 
 // A stored ZIP built by hand, so a test can hold names that `arca create`
 // would never write.

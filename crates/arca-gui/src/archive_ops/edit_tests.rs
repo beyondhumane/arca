@@ -1,10 +1,8 @@
 use super::*;
 use crate::i18n::{strings, Lang};
-use crate::test_support::Room;
+use crate::test_support::{leftovers, run, Room, GO};
 use arca_tar::{TarReader, TarWriter};
 use std::sync::atomic::{AtomicUsize, Ordering};
-
-const GO: &(dyn Fn(usize, usize, &str) -> bool + Sync) = &|_, _, _| true;
 
 fn tar_formats() -> Vec<Format> {
     let mut formats = vec![Format::Tar, Format::TarGz, Format::TarXz, Format::TarBz2];
@@ -77,10 +75,6 @@ fn tar_listing(path: &Path, format: Format) -> Vec<Listed> {
     out
 }
 
-fn run(job: Job) -> std::result::Result<String, String> {
-    run_job_blocking(job, strings(Lang::En), GO, &|_| Answer::Cancel)
-}
-
 fn delete(archive: &Path, names: &[&str], password: Option<&str>) -> Job {
     Job::Delete {
         archive: archive.to_path_buf(),
@@ -124,14 +118,6 @@ fn moving(archive: &Path, from: &str, to: &str, password: Option<&str>) -> Job {
         moves: vec![(from.into(), to.into())],
         password: password.map(str::to_string),
     }
-}
-
-fn leftovers(room: &Room) -> Vec<String> {
-    fs::read_dir(&room.0)
-        .unwrap()
-        .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
-        .filter(|n| n.ends_with(".arca-new"))
-        .collect()
 }
 
 #[test]
@@ -209,7 +195,7 @@ fn every_change_keeps_a_tar_whole_in_every_compression() {
         assert_eq!(find("moved/hard")[0].4.as_deref(), Some("moved/c.txt"));
         assert_eq!(find("moved/link")[0].4.as_deref(), Some("a.txt"));
         assert_eq!(find("moved/bin/run.sh")[0].1, 0o755);
-        assert!(leftovers(&room).is_empty(), "{format:?}");
+        assert!(leftovers(&room.0).is_empty(), "{format:?}");
     }
 }
 
@@ -255,7 +241,7 @@ fn a_stop_halfway_leaves_the_original_untouched() {
         };
         let before = fs::read(&archive).unwrap();
         let calls = AtomicUsize::new(0);
-        let count: &(dyn Fn(usize, usize, &str) -> bool + Sync) = &|_, _, _| {
+        let count: Notify<'_> = &|_, _, _| {
             calls.fetch_add(1, Ordering::Relaxed);
             true
         };
@@ -272,8 +258,7 @@ fn a_stop_halfway_leaves_the_original_untouched() {
         assert!(total > 2, "{format:?}");
         for stop_at in (1..total).step_by((total / 7).max(1)) {
             let seen = AtomicUsize::new(0);
-            let stop: &(dyn Fn(usize, usize, &str) -> bool + Sync) =
-                &|_, _, _| seen.fetch_add(1, Ordering::Relaxed) + 1 < stop_at;
+            let stop: Notify<'_> = &|_, _, _| seen.fetch_add(1, Ordering::Relaxed) + 1 < stop_at;
             let result =
                 run_job_blocking(job(&archive), strings(Lang::En), stop, &|_| Answer::Cancel);
             assert!(result.is_err(), "{format:?} stopped at {stop_at}");
@@ -283,7 +268,7 @@ fn a_stop_halfway_leaves_the_original_untouched() {
                 "{format:?} at {stop_at}"
             );
             assert!(!undo_path(&archive).exists(), "{format:?} at {stop_at}");
-            assert!(leftovers(&room).is_empty(), "{format:?} at {stop_at}");
+            assert!(leftovers(&room.0).is_empty(), "{format:?} at {stop_at}");
         }
     }
 }
@@ -314,7 +299,7 @@ fn damaged_archives_are_refused_and_left_alone() {
             ));
             assert!(result.is_err(), "{format:?} cut at {cut}");
             assert_eq!(fs::read(&archive).unwrap(), &whole[..cut], "{format:?}");
-            assert!(leftovers(&room).is_empty(), "{format:?}");
+            assert!(leftovers(&room.0).is_empty(), "{format:?}");
         }
         let mut flipped = whole.clone();
         let middle = flipped.len() / 2;
@@ -404,7 +389,7 @@ fn every_change_works_on_a_7z_with_and_without_a_password() {
             assert!(run(delete(&archive, &["kept/new"], None)).is_err());
             assert!(run(delete(&archive, &["kept/new"], Some("wrong"))).is_err());
         }
-        assert!(leftovers(&room).is_empty());
+        assert!(leftovers(&room.0).is_empty());
     }
 }
 
@@ -512,7 +497,7 @@ fn a_folder_added_to_an_archive_keeps_its_empty_folders() {
         assert!(out.join("drop/a/b/deeper").is_dir(), "{format:?}");
         assert_eq!(fs::read(out.join("drop/a/f.txt")).unwrap(), b"file");
         assert_eq!(fs::read(out.join("base/old.txt")).unwrap(), b"old");
-        assert!(leftovers(&room).is_empty());
+        assert!(leftovers(&room.0).is_empty());
     }
 }
 

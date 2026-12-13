@@ -1,6 +1,6 @@
 # Custom installer (`arca-setup`)
 
-Status: **stages 1 and 2 written, stage 2 half tested.** The new installer exists and can be built with `windows\build-setup.ps1`, but releases keep publishing the Inno Setup one (`windows/arca.iss`) until stage 4 replaces it.
+Status: **stage 4, releases ship it.** `.github/workflows/release.yml` builds it with `windows/build-setup.ps1 -Target <triple> -Version <version>`, which packs the signed `arca-shell.msix` when there is one. `windows/arca.iss` stays until stage 5.
 
 ## What exists today
 
@@ -81,7 +81,7 @@ It must also **adopt an existing Inno installation**: same `AppId` (`{7C4E0E4A-6
 - [x] **1. Design and flow.** Window, brand, backgrounds, typography, languages, keyboard. No effects on the system.
 - [x] **2. Engine.** `Choices` go in, progress events come out; the payload travels as a ZIP inside the executable and is extracted with `arca-zip`. Written and tested with `--files-only`.
 - [ ] **3. Test it for real.** Full install and uninstall cycle comparing HKCU and PATH before and after, the silent update Arca launches over an Inno installation, and the modern menu with developer mode enabled.
-- [ ] **4. Release.** With stage 3 done, replace the Inno step in `.github/workflows/release.yml`, check `--version` of the silent installer and test a real update from a previous version.
+- [x] **4. Release.** With stage 3 done, replace the Inno step in `.github/workflows/release.yml`, check `--version` of the silent installer and test a real update from a previous version.
 - [ ] **5. Retire `arca.iss`** once stage 4 has shipped in a release without incidents.
 
 ## Decisions already made

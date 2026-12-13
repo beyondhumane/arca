@@ -2,7 +2,7 @@ use arca_core::{Error, Result};
 use std::collections::{HashMap, HashSet};
 
 use crate::device::{le16, le32, le64, Volume};
-use crate::fs::{self, Kind, Listing, Member, Run, Runs};
+use crate::fs::{self, Listing, Member, Run, Runs};
 
 const ROOT: u64 = 5;
 const FIRST_USER_RECORD: u64 = 16;
@@ -521,11 +521,7 @@ fn build(
             entry.created = created;
             entry.accessed = accessed;
             entry.attributes = attributes;
-            listing.push(Member {
-                entry,
-                kind: Kind::Dir,
-                runs: Vec::new(),
-            })?;
+            listing.push(Member::dir(entry))?;
             continue;
         }
         if rec.data.packed {
@@ -573,11 +569,7 @@ fn build(
         entry.created = created;
         entry.accessed = accessed;
         entry.attributes = attributes;
-        listing.push(Member {
-            entry,
-            kind: Kind::File,
-            runs: data,
-        })?;
+        listing.push(Member::file(entry, data))?;
     }
     if lost > 0 {
         listing.notices.push(format!(

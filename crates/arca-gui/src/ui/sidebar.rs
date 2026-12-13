@@ -169,10 +169,7 @@ impl Shell {
                 if !rail && !recent.is_empty() {
                     group_label(ui, s.recent_group);
                     for path in recent.iter().take(RECENT_MAX) {
-                        let name = std::path::Path::new(path)
-                            .file_name()
-                            .map(|name| name.to_string_lossy().to_string())
-                            .unwrap_or_else(|| path.clone());
+                        let name = name_or_path(std::path::Path::new(path));
                         let open_now = self
                             .controller
                             .state
@@ -274,9 +271,8 @@ impl Shell {
             .controller
             .state
             .archive
-            .as_ref()
-            .and_then(|archive| archive.file_name())
-            .map(|name| name.to_string_lossy().to_string())
+            .as_deref()
+            .map(name_of)
             .unwrap_or_default();
         let current = self.controller.state.active_pane().directory.clone();
         let mut event = None;
@@ -356,12 +352,10 @@ fn tree(
         );
         let row = |ui: &mut egui::Ui, event: &mut Option<TreeEvent>, rename: &mut RenameField| {
             if context.renaming.as_deref() == Some(id.as_str()) {
-                let response =
-                    ui.add(super::widgets::field(ui, rename.value).desired_width(f32::INFINITY));
-                super::widgets::named(&response, context.s.rename_word);
-                if *rename.focus {
+                let response = ui.add(field(ui, rename.value).desired_width(f32::INFINITY));
+                named(&response, context.s.rename_word);
+                if std::mem::take(rename.focus) {
                     response.request_focus();
-                    *rename.focus = false;
                 }
                 if response.lost_focus() {
                     let entered = ui.input(|i| i.key_pressed(egui::Key::Enter));
@@ -383,7 +377,7 @@ fn tree(
                 *event = Some(TreeEvent::Drop(payload.0.clone(), id.clone()));
             }
             response.context_menu(|ui| {
-                super::widgets::fitted(ui, |ui| {
+                fitted(ui, |ui| {
                     let mut first = true;
                     for action in RowAction::ALL {
                         if !action.offered(context.on_disk)

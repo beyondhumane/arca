@@ -1,13 +1,7 @@
-use std::ffi::OsStr;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+mod common;
 
-fn run(args: &[&OsStr]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_arca"))
-        .args(args)
-        .output()
-        .unwrap()
-}
+use common::run;
+use std::path::{Path, PathBuf};
 
 // The NTFS image arca-disk tests with, unpacked by arca itself.
 fn ntfs(dir: &Path) -> PathBuf {

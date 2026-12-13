@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::{self, Read, Write};
 
 /// Bytes of one entry between two calls to `progress`.
-const STEP: u64 = 4 << 20;
+pub(crate) const STEP: u64 = 4 << 20;
 
 /// Copies every entry of `from` into `to` under the name `name` gives it, or
 /// leaves it out when that is `None`. An entry keeps its headers as they were
@@ -115,15 +115,8 @@ impl<W: Write> TarWriter<W> {
         link: Option<&str>,
     ) -> Result<()> {
         match &e.headers {
-            Some(raw) if name == e.entry.name && link.is_none() => {
-                self.out.write_all(raw)?;
-                Ok(())
-            }
-            Some(raw) => {
-                let headers = renamed(raw, name, link)?;
-                self.out.write_all(&headers)?;
-                Ok(())
-            }
+            Some(raw) if name == e.entry.name && link.is_none() => Ok(self.out.write_all(raw)?),
+            Some(raw) => Ok(self.out.write_all(&renamed(raw, name, link)?)?),
             None => {
                 let target = link.or(e.link.as_deref()).unwrap_or("");
                 let mtime = e.entry.mtime.unwrap_or(0);
@@ -187,7 +180,7 @@ fn segments(raw: &[u8]) -> Result<Vec<Segment<'_>>> {
             .get(at..at.saturating_add(BLOCK))
             .and_then(|b| b.try_into().ok())
             .ok_or_else(unreadable)?;
-        let extension = matches!(header[156], b'L' | b'K' | b'x' | b'g');
+        let extension = is_extension(header);
         let size = if extension {
             usize::try_from(unsigned(&header[124..136], "size")?).map_err(|_| unreadable())?
         } else {
@@ -209,9 +202,13 @@ fn segments(raw: &[u8]) -> Result<Vec<Segment<'_>>> {
         }
     }
     match out.last() {
-        Some(last) if !matches!(last.header[156], b'L' | b'K' | b'x' | b'g') => Ok(out),
+        Some(last) if !is_extension(last.header) => Ok(out),
         _ => Err(unreadable()),
     }
+}
+
+fn is_extension(header: &[u8; BLOCK]) -> bool {
+    matches!(header[156], b'L' | b'K' | b'x' | b'g')
 }
 
 /// The headers in `raw` with the entry named `name` and, when given, linked

@@ -307,21 +307,15 @@ pub(crate) fn install(ctx: &egui::Context, settings: &Settings, library: &[Theme
         style.spacing.interact_size.y = 24.0;
         style.spacing.menu_margin = egui::Margin::same(6);
         style.interaction.selectable_labels = false;
-        style
-            .text_styles
-            .insert(TextStyle::Body, FontId::proportional(size));
-        style
-            .text_styles
-            .insert(TextStyle::Button, FontId::proportional(size));
-        style
-            .text_styles
-            .insert(TextStyle::Small, FontId::proportional(size - 2.0));
-        style
-            .text_styles
-            .insert(TextStyle::Monospace, FontId::monospace(size - 1.0));
-        style
-            .text_styles
-            .insert(TextStyle::Heading, display(size + 4.0));
+        for (text_style, font) in [
+            (TextStyle::Body, FontId::proportional(size)),
+            (TextStyle::Button, FontId::proportional(size)),
+            (TextStyle::Small, FontId::proportional(size - 2.0)),
+            (TextStyle::Monospace, FontId::monospace(size - 1.0)),
+            (TextStyle::Heading, display(size + 4.0)),
+        ] {
+            style.text_styles.insert(text_style, font);
+        }
     });
     apply(ctx, settings.theme);
 }

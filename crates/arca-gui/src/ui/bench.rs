@@ -185,25 +185,16 @@ impl Shell {
 
         let text = state.text();
         let (mut close, mut toggle) = (false, false);
-        ui.add_space(12.0);
-        ui.allocate_ui_with_layout(
-            egui::vec2(ui.available_width(), ui.spacing().interact_size.y + 8.0),
-            egui::Layout::right_to_left(egui::Align::Center),
-            |ui| {
-                if secondary_button(ui, s.close_word, true).clicked() {
-                    close = true;
+        Self::footer_buttons(ui, |ui| {
+            close = secondary_button(ui, s.close_word, true).clicked();
+            let label = if running { s.bench_stop } else { s.bench_start };
+            toggle = primary_button(ui, label, true).clicked();
+            if secondary_button(ui, s.copy_word, text.is_some() && !running).clicked() {
+                if let Some(text) = &text {
+                    ui.ctx().copy_text(text.clone());
                 }
-                let label = if running { s.bench_stop } else { s.bench_start };
-                if primary_button(ui, label, true).clicked() {
-                    toggle = true;
-                }
-                if secondary_button(ui, s.copy_word, text.is_some() && !running).clicked() {
-                    if let Some(text) = &text {
-                        ui.ctx().copy_text(text.clone());
-                    }
-                }
-            },
-        );
+            }
+        });
         if let Some(i) = picked {
             self.controller.set_bench_threads(choices[i]);
         }

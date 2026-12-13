@@ -1,25 +1,7 @@
+use super::comments_tests::zip;
+use super::jobs_tests::settle;
 use super::*;
 use crate::test_support::Room;
-
-fn settle(controller: &mut AppController) {
-    let end = Instant::now() + std::time::Duration::from_secs(60);
-    while controller.state.busy || controller.working() {
-        assert!(!controller.receive());
-        assert!(Instant::now() < end, "worker did not complete");
-        std::thread::sleep(std::time::Duration::from_millis(2));
-    }
-}
-
-fn zip(room: &Room) -> PathBuf {
-    let path = room.path("notes.zip");
-    let mut w = arca_zip::ZipWriter::new(fs::File::create(&path).unwrap());
-    w.add("a.txt", &b"alpha"[..], Codec::Store, Level::STORE, None)
-        .unwrap();
-    w.add("b.txt", &b"beta"[..], Codec::Store, Level::STORE, None)
-        .unwrap();
-    w.finish().unwrap();
-    path
-}
 
 #[test]
 fn a_repair_offers_its_copy_and_opening_it_lists_it() {

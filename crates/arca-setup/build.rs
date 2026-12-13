@@ -8,6 +8,7 @@ use std::{env, fs, path::PathBuf};
 
 fn main() {
     println!("cargo:rerun-if-env-changed=ARCA_PAYLOAD");
+    println!("cargo:rerun-if-env-changed=ARCA_SETUP_VERSION");
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR")).join("payload.zip");
     match env::var_os("ARCA_PAYLOAD") {
         Some(path) => {

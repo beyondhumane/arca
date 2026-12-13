@@ -69,9 +69,7 @@ fn repair_zip(archive: &Path, out: &Path) -> Result<()> {
         sink.flush()?;
         drop(sink);
         if ZipArchive::open(File::open(temp)?)?.len() != report.recovered.len() {
-            return Err(Error::Format(
-                "the rebuilt archive does not read back as written".into(),
-            ));
+            return Err(not_read_back());
         }
         for s in &report.skipped {
             eprintln!(
@@ -167,23 +165,23 @@ fn salvage_source(archive: &Path, format: Format) -> Result<Box<dyn Read>> {
     })
 }
 
+fn not_read_back() -> Error {
+    Error::Format("the rebuilt archive does not read back as written".into())
+}
+
 fn read_back(temp: &Path, format: Format, kept: &[String]) -> Result<()> {
     let mut back = arca_tar::TarReader::new(tar_source(temp, format)?);
     let mut i = 0usize;
     while let Some(e) = back.next_entry()? {
         if kept.get(i) != Some(&e.entry.name) {
-            return Err(Error::Format(
-                "the rebuilt archive does not read back as written".into(),
-            ));
+            return Err(not_read_back());
         }
         back.skip_data(&e)?;
         i += 1;
     }
     arca_stream::drain(&mut back.into_inner())?;
     if i != kept.len() {
-        return Err(Error::Format(
-            "the rebuilt archive does not read back as written".into(),
-        ));
+        return Err(not_read_back());
     }
     Ok(())
 }

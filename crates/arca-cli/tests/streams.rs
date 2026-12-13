@@ -1,32 +1,8 @@
+mod common;
+
+use common::{fail, files_under, ok, same_tree};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
-
-fn run(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_arca"))
-        .current_dir(dir)
-        .args(args)
-        .output()
-        .unwrap()
-}
-
-fn ok(dir: &Path, args: &[&str]) -> String {
-    let output = run(dir, args);
-    assert!(
-        output.status.success(),
-        "{args:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8(output.stdout).unwrap()
-}
-
-fn fail(dir: &Path, args: &[&str]) -> String {
-    let output = run(dir, args);
-    assert_eq!(output.status.code(), Some(1), "{args:?}: {output:?}");
-    let error = String::from_utf8(output.stderr).unwrap();
-    assert!(!error.contains("panicked"), "{error}");
-    error
-}
 
 fn corpus(root: &Path) -> Vec<u8> {
     let big: Vec<u8> = (0..200_000u32)
@@ -37,30 +13,6 @@ fn corpus(root: &Path) -> Vec<u8> {
     fs::write(root.join("src/empty"), b"").unwrap();
     fs::write(root.join("src/sub/\u{00f1}.txt"), b"hola\n".repeat(50)).unwrap();
     big
-}
-
-fn files_under(root: &Path) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    if let Ok(read) = fs::read_dir(root) {
-        for e in read {
-            let path = e.unwrap().path();
-            if path.is_dir() {
-                out.extend(files_under(&path));
-            } else {
-                out.push(path);
-            }
-        }
-    }
-    out
-}
-
-fn same_tree(a: &Path, b: &Path) {
-    for name in ["big.bin", "empty", "sub/\u{00f1}.txt"] {
-        assert_eq!(
-            fs::read(a.join(name)).unwrap(),
-            fs::read(b.join(name)).unwrap()
-        );
-    }
 }
 
 // (single suffix, TAR suffixes, codec name in errors, the -c value it takes)

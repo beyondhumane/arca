@@ -11,8 +11,7 @@ use crate::archive_ops::Answer;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
-use std::sync::Arc;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 pub(crate) type TaskId = u64;
@@ -401,6 +400,9 @@ impl AppController {
                     }
                     Message::CutReady => cut_ready.push(task.id),
                     Message::Done(text) => {
+                        if !cut_ready.contains(&task.id) {
+                            cut_failed.push(task.id);
+                        }
                         task.status = TaskStatus::Done;
                         task.result = text.clone();
                         self.state.notice = text;

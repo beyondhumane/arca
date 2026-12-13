@@ -83,12 +83,12 @@ fn volume_of(path: &Path) -> Option<u64> {
     }))
 }
 
-/// The worker's side of the name question: it sends the destination and
-/// the source, waits for the window, and hands back the answer with the
-/// name typed for a Rename. The "all" answers stick for the rest of the run.
 /// The window's answer to a taken name, with the name typed for a Rename.
 type AskName<'a> = dyn Fn(&Path, &Path) -> (Answer, Option<String>) + 'a;
 
+/// The worker's side of the name question: it sends the destination and
+/// the source, waits for the window, and hands back the answer with the
+/// name typed for a Rename. The "all" answers stick for the rest of the run.
 fn disk_asker<'a>(
     tx: &'a Sender<Message>,
     replies: &'a std::sync::mpsc::Receiver<Answer>,
@@ -119,7 +119,7 @@ fn disk_asker<'a>(
 /// Moves or copies each picked file or folder under `dest`, keeping names
 /// unless one is taken and the window says otherwise. The result is how
 /// many were carried over, or the message for the one that could not be.
-fn transfer_trees(
+pub(crate) fn transfer_trees(
     picked: &[(PathBuf, String)],
     dest: &Path,
     copy: bool,
@@ -135,7 +135,11 @@ fn transfer_trees(
         if !notify(i, total, leaf) {
             return Err(cancelled());
         }
+        if lands_on_itself(from, dest, leaf) {
+            continue;
+        }
         let mut to = dest.join(leaf);
+        let mut merge = false;
         if to.symlink_metadata().is_ok() {
             let (answer, name) = ask(&to, from);
             match answer {
@@ -150,30 +154,16 @@ fn transfer_trees(
                         to = free_name(&to, &claimed);
                     }
                 }
-                Answer::Replace | Answer::ReplaceAll => {
-                    let gone = if to.is_dir() {
-                        fs::remove_dir_all(&to)
-                    } else {
-                        fs::remove_file(&to)
-                    };
-                    gone.map_err(|e| could_not(s, copy, &to, &e))?;
-                }
+                Answer::Replace | Answer::ReplaceAll => merge = true,
             }
         }
         claimed.insert(arca_core::extraction::claim_key(&to));
-        if copy {
-            copy_tree(from, &to).map_err(|(path, e)| could_not(s, true, &path, &e))?;
-        } else if fs::rename(from, &to).is_err() {
-            // Across volumes a rename cannot do it: copy, then take the
-            // original away once every file is over.
-            copy_tree(from, &to).map_err(|(path, e)| could_not(s, false, &path, &e))?;
-            let gone = if from.is_dir() {
-                fs::remove_dir_all(from)
-            } else {
-                fs::remove_file(from)
-            };
-            gone.map_err(|e| could_not(s, false, from, &e))?;
-        }
+        let done = if merge {
+            replace_tree(from, &to, copy)
+        } else {
+            carry(from, &to, copy)
+        };
+        done.map_err(|(path, e)| could_not(s, copy, &path, &e))?;
         carried += 1;
     }
     if !notify(total, total, "") {
@@ -182,29 +172,109 @@ fn transfer_trees(
     Ok(carried)
 }
 
+// Whether `from`, put under `dest` as `leaf`, would land on itself or inside
+// itself. Compared after resolving both, so a difference in case, a junction
+// or a subst drive cannot hide it: a Replace there would delete the source.
+fn lands_on_itself(from: &Path, dest: &Path, leaf: &str) -> bool {
+    let (Ok(from), Ok(dest)) = (fs::canonicalize(from), fs::canonicalize(dest)) else {
+        return false;
+    };
+    dest.starts_with(&from) || fs::canonicalize(dest.join(leaf)).is_ok_and(|to| to == from)
+}
+
+type Failure = (PathBuf, std::io::Error);
+
+fn failed_at(path: &Path) -> impl FnOnce(std::io::Error) -> Failure {
+    let path = path.to_path_buf();
+    move |e| (path, e)
+}
+
+// Moves or copies `from` to a free `to`. A move falls back to copying
+// and deleting only when the two are on different volumes; any other refusal,
+// such as a file in use, is reported with nothing half moved.
+fn carry(from: &Path, to: &Path, copy: bool) -> Result<(), Failure> {
+    if copy {
+        return copy_tree(from, to);
+    }
+    match fs::rename(from, to) {
+        Ok(()) => Ok(()),
+        Err(e) if across_volumes(&e) => {
+            copy_tree(from, to)?;
+            remove_tree(from).map_err(failed_at(from))
+        }
+        Err(e) => Err((from.to_path_buf(), e)),
+    }
+}
+
+fn across_volumes(error: &std::io::Error) -> bool {
+    const ERROR_NOT_SAME_DEVICE: i32 = 17;
+    error.kind() == std::io::ErrorKind::CrossesDevices
+        || (cfg!(windows) && error.raw_os_error() == Some(ERROR_NOT_SAME_DEVICE))
+}
+
+fn remove_tree(path: &Path) -> std::io::Result<()> {
+    if fs::symlink_metadata(path)?.is_dir() {
+        fs::remove_dir_all(path)
+    } else {
+        fs::remove_file(path)
+    }
+}
+
+// Replace, the way the Explorer does it: a folder over a folder merges, files
+// of the same name are overwritten and what only the destination had stays.
+// The source folder goes only once everything in it is over.
+fn replace_tree(from: &Path, to: &Path, copy: bool) -> Result<(), Failure> {
+    let from_dir = fs::symlink_metadata(from)
+        .map_err(failed_at(from))?
+        .is_dir();
+    let to_dir = match fs::symlink_metadata(to) {
+        Ok(meta) => Some(meta.is_dir()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err((to.to_path_buf(), e)),
+    };
+    match (from_dir, to_dir) {
+        (_, None) | (false, Some(false)) => carry(from, to, copy),
+        (true, Some(true)) => {
+            let items = fs::read_dir(from)
+                .map_err(failed_at(from))?
+                .collect::<std::io::Result<Vec<_>>>()
+                .map_err(failed_at(from))?;
+            for item in items {
+                replace_tree(&item.path(), &to.join(item.file_name()), copy)?;
+            }
+            if copy {
+                Ok(())
+            } else {
+                fs::remove_dir(from).map_err(failed_at(from))
+            }
+        }
+        _ => {
+            remove_tree(to).map_err(failed_at(to))?;
+            carry(from, to, copy)
+        }
+    }
+}
+
 /// Copies a file, or a folder and everything under it, to `to`. The error
 /// is the path that could not be read or written, and why.
 pub(crate) fn copy_tree(
     from: &Path,
     to: &Path,
 ) -> std::result::Result<(), (PathBuf, std::io::Error)> {
-    let at = |path: &Path| {
-        let path = path.to_path_buf();
-        move |e| (path, e)
-    };
-    let meta = fs::symlink_metadata(from).map_err(at(from))?;
+    let meta = fs::symlink_metadata(from).map_err(failed_at(from))?;
     if meta.is_dir() {
-        fs::create_dir_all(to).map_err(at(to))?;
-        let items = fs::read_dir(from).map_err(at(from))?;
-        for item in items.flatten() {
+        fs::create_dir_all(to).map_err(failed_at(to))?;
+        let items = fs::read_dir(from).map_err(failed_at(from))?;
+        for item in items {
+            let item = item.map_err(failed_at(from))?;
             copy_tree(&item.path(), &to.join(item.file_name()))?;
         }
         Ok(())
     } else {
         if let Some(parent) = to.parent() {
-            fs::create_dir_all(parent).map_err(at(parent))?;
+            fs::create_dir_all(parent).map_err(failed_at(parent))?;
         }
-        fs::copy(from, to).map(|_| ()).map_err(at(from))
+        fs::copy(from, to).map(|_| ()).map_err(failed_at(from))
     }
 }
 
@@ -214,10 +284,7 @@ pub(crate) fn could_not(
     path: &Path,
     error: &std::io::Error,
 ) -> String {
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().to_string())
-        .unwrap_or_else(|| path.display().to_string());
+    let name = name_or_path(path);
     let what = fill(
         if copy { s.cannot_copy } else { s.cannot_move },
         &[("name", &name)],
@@ -267,21 +334,8 @@ fn seconds(time: std::io::Result<std::time::SystemTime>) -> Option<i64> {
 #[cfg(windows)]
 fn native_attributes(meta: &fs::Metadata) -> u8 {
     use std::os::windows::fs::MetadataExt;
-    let attrs = meta.file_attributes();
-    let mut out = 0;
-    if attrs & 0x01 != 0 {
-        out |= ATTR_READ_ONLY;
-    }
-    if attrs & 0x02 != 0 {
-        out |= ATTR_HIDDEN;
-    }
-    if attrs & 0x04 != 0 {
-        out |= 0x04;
-    }
-    if attrs & 0x20 != 0 {
-        out |= 0x20;
-    }
-    out
+    const SHOWN: u32 = ATTR_READ_ONLY as u32 | ATTR_HIDDEN as u32 | 0x04 | 0x20;
+    (meta.file_attributes() & SHOWN) as u8
 }
 
 #[cfg(not(windows))]
@@ -421,7 +475,7 @@ fn user_dirs(_home: &Path) -> HashMap<&'static str, PathBuf> {
     HashMap::new()
 }
 
-fn mounted_volumes() -> Vec<PathBuf> {
+fn mounted_volumes() -> Vec<Volume> {
     let mut roots: Vec<PathBuf> = Vec::new();
     for base in ["/media", "/run/media", "/mnt", "/Volumes"] {
         let base = Path::new(base);
@@ -454,6 +508,12 @@ fn mounted_volumes() -> Vec<PathBuf> {
     roots.sort();
     roots.dedup();
     roots
+        .into_iter()
+        .map(|mount| Volume {
+            mount: Some(mount),
+            ..Volume::default()
+        })
+        .collect()
 }
 
 /// The outcome a device job in the background leaves for the window.
@@ -642,27 +702,12 @@ pub(crate) fn volumes() -> Vec<Volume> {
         .ok()
         .filter(|o| o.status.success())
         .map(|o| volumes_from_lsblk(&String::from_utf8_lossy(&o.stdout)));
-    match listed {
-        Some(volumes) => volumes,
-        None => mounted_volumes()
-            .into_iter()
-            .map(|mount| Volume {
-                mount: Some(mount),
-                ..Volume::default()
-            })
-            .collect(),
-    }
+    listed.unwrap_or_else(mounted_volumes)
 }
 
 #[cfg(not(target_os = "linux"))]
 pub(crate) fn volumes() -> Vec<Volume> {
     mounted_volumes()
-        .into_iter()
-        .map(|mount| Volume {
-            mount: Some(mount),
-            ..Volume::default()
-        })
-        .collect()
 }
 
 #[cfg(target_os = "linux")]
@@ -710,7 +755,7 @@ pub(crate) fn unmount_device(device: &str) -> Result<(), String> {
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) fn label_device(device: &str, label: &str) -> Result<(), String> {
+fn udisks_call(device: &str, method: &str, args: [&str; 2]) -> Result<(), String> {
     let object = udisks_object(device);
     run_device_command(
         "gdbus",
@@ -722,12 +767,21 @@ pub(crate) fn label_device(device: &str, label: &str) -> Result<(), String> {
             "--object-path",
             &object,
             "--method",
-            "org.freedesktop.UDisks2.Filesystem.SetLabel",
-            label,
-            "{}",
+            method,
+            args[0],
+            args[1],
         ],
     )
     .map(|_| ())
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn label_device(device: &str, label: &str) -> Result<(), String> {
+    udisks_call(
+        device,
+        "org.freedesktop.UDisks2.Filesystem.SetLabel",
+        [label, "{}"],
+    )
 }
 
 /// The file systems the format box offers, in the order it shows them.
@@ -735,7 +789,6 @@ pub(crate) const FORMATS: [&str; 4] = ["ext4", "exfat", "vfat", "ntfs"];
 
 #[cfg(target_os = "linux")]
 pub(crate) fn format_device(device: &str, fs: &str, label: &str) -> Result<(), String> {
-    let object = udisks_object(device);
     let options = if label.is_empty() {
         "{}".to_string()
     } else {
@@ -744,22 +797,11 @@ pub(crate) fn format_device(device: &str, fs: &str, label: &str) -> Result<(), S
             label.replace('\\', "\\\\").replace('\'', "\\'")
         )
     };
-    run_device_command(
-        "gdbus",
-        &[
-            "call",
-            "--system",
-            "--dest",
-            "org.freedesktop.UDisks2",
-            "--object-path",
-            &object,
-            "--method",
-            "org.freedesktop.UDisks2.Block.Format",
-            fs,
-            &options,
-        ],
+    udisks_call(
+        device,
+        "org.freedesktop.UDisks2.Block.Format",
+        [fs, &options],
     )
-    .map(|_| ())
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -808,24 +850,15 @@ impl AppController {
         // name is changing, and that one it is: renaming it is the point.
         let same = arca_core::extraction::claim_key(&a) == arca_core::extraction::claim_key(&b);
         if b.exists() && !same {
-            let name = b
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            self.state.notice = fill(s.name_taken, &[("name", &name)]);
-            self.state.error = true;
+            self.set_notice(fill(s.name_taken, &[("name", &name_of(&b))]), true);
             return;
         }
         match fs::rename(&a, &b) {
             Ok(()) => {
-                self.state.notice.clear();
-                self.state.error = false;
+                self.set_notice("", false);
                 self.refresh_disk();
             }
-            Err(e) => {
-                self.state.notice = e.to_string();
-                self.state.error = true;
-            }
+            Err(e) => self.set_notice(e.to_string(), true),
         }
     }
 
@@ -834,20 +867,17 @@ impl AppController {
         let dir = format!("{}{name}/", self.state.active_pane().directory);
         let path = disk_path(&dir);
         if path.exists() {
-            self.state.notice = fill(s.name_taken, &[("name", name)]);
-            self.state.error = true;
+            self.set_notice(fill(s.name_taken, &[("name", name)]), true);
             return None;
         }
         match fs::create_dir(&path) {
             Ok(()) => {
-                self.state.notice.clear();
-                self.state.error = false;
+                self.set_notice("", false);
                 self.refresh_disk();
                 Some(dir)
             }
             Err(e) => {
-                self.state.notice = e.to_string();
-                self.state.error = true;
+                self.set_notice(e.to_string(), true);
                 None
             }
         }
@@ -860,13 +890,7 @@ impl AppController {
         if picked.is_empty() {
             return;
         }
-        let subject = match picked.as_slice() {
-            [one] => one
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default(),
-            many => fill(s.items_carried, &[("n", &many.len().to_string())]),
-        };
+        let subject = picked_subject(s, &picked);
         let here = disk_path(&self.state.active_pane().directory);
         let sources = picked.clone();
         let task = Task::new(
@@ -880,10 +904,7 @@ impl AppController {
                 let notify = worker_notify(&tx, &stop, &hold);
                 let mut count = 0;
                 for (i, path) in picked.iter().enumerate() {
-                    let name = path
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_default();
+                    let name = name_of(path);
                     if !notify(i, picked.len(), &name) {
                         let _ = tx.send(Message::Failed(arca_core::Error::Cancelled.to_string()));
                         return;
@@ -891,7 +912,7 @@ impl AppController {
                     let gone = if trash {
                         trash_item(path)
                     } else {
-                        remove_item(path).map_err(|e| e.to_string())
+                        remove_tree(path).map_err(|e| e.to_string())
                     };
                     if gone.is_err() {
                         let word = if trash {
@@ -920,13 +941,7 @@ impl AppController {
         if picked.is_empty() {
             return;
         }
-        let subject = match picked.as_slice() {
-            [one] => one
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default(),
-            many => fill(s.items_carried, &[("n", &many.len().to_string())]),
-        };
+        let subject = picked_subject(s, &picked);
         let here = disk_path(&self.state.active_pane().directory);
         let sources = picked.clone();
         let task = Task::new(
@@ -936,10 +951,7 @@ impl AppController {
                 let notify = worker_notify(&tx, &stop, &hold);
                 let mut count = 0;
                 for (i, path) in picked.iter().enumerate() {
-                    let name = path
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_default();
+                    let name = name_of(path);
                     if !notify(i, picked.len(), &name) {
                         let _ = tx.send(Message::Failed(arca_core::Error::Cancelled.to_string()));
                         return;
@@ -972,18 +984,9 @@ impl AppController {
             None => open_with_chooser(path),
         };
         match result {
-            Ok(()) => {
-                self.state.notice.clear();
-                self.state.error = false;
-            }
-            Err(e) => {
-                self.state.notice = if e.is_empty() {
-                    s.no_opener.to_string()
-                } else {
-                    e
-                };
-                self.state.error = true;
-            }
+            Ok(()) => self.set_notice("", false),
+            Err(e) if e.is_empty() => self.set_notice(s.no_opener, true),
+            Err(e) => self.set_notice(e, true),
         }
     }
 
@@ -993,20 +996,10 @@ impl AppController {
         match started {
             Ok(mut child) => {
                 std::thread::spawn(move || child.wait());
-                self.state.notice.clear();
-                self.state.error = false;
+                self.set_notice("", false);
             }
-            Err(e) => {
-                self.state.notice = e.to_string();
-                self.state.error = true;
-            }
+            Err(e) => self.set_notice(e.to_string(), true),
         }
-    }
-
-    /// Whether rows dragged inside the window can land on a folder here: a
-    /// zip takes a rewrite, and the disk takes a rename.
-    pub(crate) fn can_drop(&self) -> bool {
-        self.writable() || self.on_disk()
     }
 
     /// Whether every carried root sits on the same volume as the target, so
@@ -1123,14 +1116,7 @@ impl AppController {
 
     pub(crate) fn folder_total(&self) -> usize {
         if self.on_disk() {
-            self.rows_for(
-                &self.state.active_pane().directory,
-                "",
-                (SortColumn::Name, true),
-                false,
-                false,
-            )
-            .len()
+            self.folder_rows().len()
         } else {
             self.state.entries.len()
         }
@@ -1215,15 +1201,7 @@ impl AppController {
         if !self.on_disk() {
             return;
         }
-        let leaf = self
-            .state
-            .active_pane()
-            .directory
-            .trim_end_matches('/')
-            .rsplit('/')
-            .next()
-            .unwrap_or("")
-            .to_string();
+        let leaf = leaf_of(&self.state.active_pane().directory).to_string();
         self.state.window_title = if leaf.is_empty() {
             "Arca".to_string()
         } else {
@@ -1254,11 +1232,7 @@ impl AppController {
                     self.entries_changed();
                 }
                 Err(error) => {
-                    let name = ancestor
-                        .trim_end_matches('/')
-                        .rsplit('/')
-                        .next()
-                        .unwrap_or("");
+                    let name = leaf_of(&ancestor);
                     self.state.notice =
                         format!("{}: {error}", if name.is_empty() { "/" } else { name });
                     self.state.error = true;
@@ -1358,14 +1332,8 @@ impl AppController {
             return;
         }
         match launch_with_system(&path) {
-            Ok(()) => {
-                self.state.notice.clear();
-                self.state.error = false;
-            }
-            Err(error) => {
-                self.state.notice = error.to_string();
-                self.state.error = true;
-            }
+            Ok(()) => self.set_notice("", false),
+            Err(error) => self.set_notice(error.to_string(), true),
         }
     }
 
@@ -1454,10 +1422,7 @@ impl AppController {
             .iter()
             .map(|text| {
                 let path = PathBuf::from(text);
-                let label = path
-                    .file_name()
-                    .map(|name| name.to_string_lossy().to_string())
-                    .unwrap_or_else(|| text.clone());
+                let label = name_or_path(&path);
                 Place {
                     kind: PlaceKind::Pinned,
                     label,
@@ -1516,18 +1481,9 @@ impl AppController {
     fn report_device(&mut self, outcome: Result<String, String>) {
         let s = self.s();
         match outcome {
-            Ok(said) => {
-                self.state.notice = said;
-                self.state.error = false;
-            }
-            Err(e) => {
-                self.state.notice = if e.is_empty() {
-                    s.no_device_tool.to_string()
-                } else {
-                    fill(s.device_failed, &[("error", &e)])
-                };
-                self.state.error = true;
-            }
+            Ok(said) => self.set_notice(said, false),
+            Err(e) if e.is_empty() => self.set_notice(s.no_device_tool, true),
+            Err(e) => self.set_notice(fill(s.device_failed, &[("error", &e)]), true),
         }
     }
 
@@ -1574,8 +1530,7 @@ impl AppController {
     pub(crate) fn format_volume(&mut self, volume: &Volume, fs: &str, label: &str) {
         let s = self.s();
         let name = volume.name(s.volume_word);
-        self.state.notice = fill(s.formatting, &[("name", &name)]);
-        self.state.error = false;
+        self.set_notice(fill(s.formatting, &[("name", &name)]), false);
         let slot: DeviceJob = Arc::new(Mutex::new(None));
         self.volume_job = Some(slot.clone());
         let (device, fs, label) = (volume.device.clone(), fs.to_string(), label.to_string());
@@ -1650,12 +1605,10 @@ impl AppController {
     }
 }
 
-fn remove_item(path: &Path) -> std::io::Result<()> {
-    let meta = fs::symlink_metadata(path)?;
-    if meta.is_dir() {
-        fs::remove_dir_all(path)
-    } else {
-        fs::remove_file(path)
+fn picked_subject(s: &'static crate::i18n::Strings, picked: &[PathBuf]) -> String {
+    match picked {
+        [one] => name_of(one),
+        many => fill(s.items_carried, &[("n", &many.len().to_string())]),
     }
 }
 
@@ -1689,7 +1642,7 @@ pub(crate) fn duplicate_target(path: &Path) -> Option<PathBuf> {
 pub(crate) fn trash_item(path: &Path) -> Result<(), String> {
     // The folder is made absolute, the item itself is not: a link is trashed
     // as the link, never as whatever it points at.
-    let leaf_name = path
+    let item = path
         .file_name()
         .ok_or_else(|| "nothing to trash".to_string())?;
     let parent = match path.parent() {
@@ -1698,20 +1651,13 @@ pub(crate) fn trash_item(path: &Path) -> Result<(), String> {
     };
     let path = fs::canonicalize(parent)
         .map_err(|e| e.to_string())?
-        .join(leaf_name);
-    let data = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(|| home_dir().map(|h| h.join(".local/share")))
-        .ok_or_else(|| "no home".to_string())?;
+        .join(item);
+    let data = xdg_data_home().ok_or_else(|| "no home".to_string())?;
     let trash = data.join("Trash");
     let (files, info) = (trash.join("files"), trash.join("info"));
     fs::create_dir_all(&files).map_err(|e| e.to_string())?;
     fs::create_dir_all(&info).map_err(|e| e.to_string())?;
-    let leaf = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
+    let leaf = name_of(&path);
     let (target, sheet) = (1..10_000)
         .map(|n| {
             let name = if n == 1 {
@@ -1748,16 +1694,12 @@ pub(crate) fn trash_item(path: &Path) -> Result<(), String> {
     }
     let _ = fs::remove_file(&sheet);
     // Another volume: let the desktop's own tool work out that trash.
-    let out = std::process::Command::new("gio")
-        .arg("trash")
-        .arg(&path)
-        .output()
-        .map_err(|e| e.to_string())?;
-    if out.status.success() {
-        Ok(())
-    } else {
-        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
-    }
+    succeeded(
+        std::process::Command::new("gio")
+            .arg("trash")
+            .arg(&path)
+            .output(),
+    )
 }
 
 #[cfg(target_os = "macos")]
@@ -1769,15 +1711,11 @@ pub(crate) fn trash_item(path: &Path) -> Result<(), String> {
             .replace('\\', "\\\\")
             .replace('"', "\\\"")
     );
-    let out = std::process::Command::new("osascript")
-        .args(["-e", &script])
-        .output()
-        .map_err(|e| e.to_string())?;
-    if out.status.success() {
-        Ok(())
-    } else {
-        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
-    }
+    succeeded(
+        std::process::Command::new("osascript")
+            .args(["-e", &script])
+            .output(),
+    )
 }
 
 #[cfg(windows)]
@@ -1791,15 +1729,28 @@ pub(crate) fn trash_item(path: &Path) -> Result<(), String> {
         "Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::{what}('{}', 'OnlyErrorDialogs', 'SendToRecycleBin')",
         path.display().to_string().replace('\'', "''")
     );
-    let out = std::process::Command::new("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-        .output()
-        .map_err(|e| e.to_string())?;
+    succeeded(
+        std::process::Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+            .output(),
+    )
+}
+
+fn succeeded(ran: std::io::Result<std::process::Output>) -> Result<(), String> {
+    let out = ran.map_err(|e| e.to_string())?;
     if out.status.success() {
         Ok(())
     } else {
         Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
     }
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn xdg_data_home() -> Option<PathBuf> {
+    std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| home_dir().map(|h| h.join(".local/share")))
 }
 
 /// An application from a .desktop file that takes a kind of file.
@@ -1894,11 +1845,7 @@ pub(crate) fn apps_for(path: &Path) -> Vec<DesktopApp> {
         return Vec::new();
     }
     let mut dirs: Vec<PathBuf> = Vec::new();
-    if let Some(home) = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(|| home_dir().map(|h| h.join(".local/share")))
-    {
+    if let Some(home) = xdg_data_home() {
         dirs.push(home.join("applications"));
     }
     let system = std::env::var("XDG_DATA_DIRS")

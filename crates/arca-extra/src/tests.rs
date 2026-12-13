@@ -1076,6 +1076,22 @@ fn names_lose_their_dot_slash_and_trailing_slash() {
     assert_eq!(clean("././x"), "x");
 }
 
+#[test]
+fn data_cut_short_is_an_error_named_after_its_file() {
+    let mut out = Vec::new();
+    let named = Exact::new(&b"ab"[..], 3, "x.txt").read_to_end(&mut out);
+    let named = named.unwrap_err();
+    assert_eq!(named.kind(), io::ErrorKind::UnexpectedEof);
+    assert_eq!(named.to_string(), "the archive ends inside 'x.txt'");
+    let unnamed = Exact::unnamed(&b"ab"[..], 3).read_to_end(&mut out);
+    assert_eq!(unnamed.unwrap_err().to_string(), "the archive is truncated");
+    let mut whole = Vec::new();
+    Exact::unnamed(&b"abcd"[..], 3)
+        .read_to_end(&mut whole)
+        .unwrap();
+    assert_eq!(whole, b"abc");
+}
+
 // --- Random payloads through the third-party decoders ---------------------
 
 struct Rng(u64);

@@ -6,6 +6,7 @@ use arca_core::{Entry, Error, Level, Result};
 use std::path::{Path, PathBuf};
 
 mod memory;
+mod naming;
 #[cfg(feature = "rar")]
 mod reader;
 #[cfg(feature = "rar")]
@@ -16,6 +17,7 @@ mod volumes;
 mod writer;
 
 pub use memory::{pack_in_memory, MemoryArchive};
+pub use naming::{first_volume_name, set_stem};
 
 /// Ceilings enforced by [`create_rar`], chosen to match what the reader
 /// accepts so every archive Arca writes is one Arca can open again.
@@ -53,15 +55,8 @@ pub mod create_limits {
     pub const MAX_FILTERED_MEMBER_BYTES: u64 = 64 * MIB;
 }
 
-pub type Progress<'a> = dyn Fn(usize, usize, &str) -> bool + Sync + 'a;
-
-#[derive(Clone, Copy, Debug)]
-pub enum Conflict {
-    Overwrite,
-    Skip,
-    Rename,
-    Cancel,
-}
+pub use arca_core::extraction::Conflict;
+pub use arca_core::Progress;
 
 pub struct RarArchive {
     entries: Vec<Entry>,
@@ -362,9 +357,7 @@ pub fn create_rar(
     #[cfg(not(feature = "rar"))]
     {
         let _ = (output, sources, options, progress);
-        Err(Error::Unsupported(
-            "RAR creation is disabled in this build; rebuild with --features rar".into(),
-        ))
+        Err(disabled_writer())
     }
 }
 
@@ -376,31 +369,40 @@ pub fn first_volume(output: &Path) -> PathBuf {
     if output.exists() {
         return output.to_path_buf();
     }
-    let name = output
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let stem = volume_stem(&name);
     let digits = create_limits::MAX_VOLUMES.to_string().len();
     (1..=digits)
-        .map(|width| output.with_file_name(format!("{stem}.part{:0width$}.rar", 1)))
+        .map(|width| output.with_file_name(numbered_set(output, width).name(1)))
         .find(|path| path.exists())
         .unwrap_or_else(|| output.to_path_buf())
 }
 
-/// `name` without a final `.rar` in any case: what a volume set is named
-/// after.
-fn volume_stem(name: &str) -> &str {
+/// The `name.partN.rar` volumes, `N` written with `width` digits, of a set
+/// made at `output`, where `name` is its file name without a final `.rar` in
+/// any case.
+fn numbered_set(output: &Path, width: usize) -> naming::Naming {
+    let name = output
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
     let at = name.len().saturating_sub(4);
-    match name.get(at..) {
+    let stem = match name.get(at..) {
         Some(extension) if extension.eq_ignore_ascii_case(".rar") => &name[..at],
-        _ => name,
+        _ => &name,
+    };
+    naming::Naming::Numbered {
+        stem: stem.into(),
+        width,
     }
 }
 
 #[cfg(not(feature = "rar"))]
 fn disabled() -> Error {
     Error::Unsupported("RAR reading is disabled in this build; rebuild with --features rar".into())
+}
+
+#[cfg(not(feature = "rar"))]
+fn disabled_writer() -> Error {
+    Error::Unsupported("RAR creation is disabled in this build; rebuild with --features rar".into())
 }
 
 #[cfg(all(test, not(feature = "rar")))]

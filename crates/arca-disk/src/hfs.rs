@@ -380,11 +380,7 @@ fn build(
                 let mut entry = fs::entry(path, 0, true, folder.mtime);
                 entry.created = folder.created;
                 entry.accessed = folder.accessed;
-                listing.push(Member {
-                    entry,
-                    kind: Kind::Dir,
-                    runs: Vec::new(),
-                })?;
+                listing.push(Member::dir(entry))?;
             }
             None => lost += 1,
         }
@@ -449,11 +445,7 @@ fn build(
             damaged += 1;
             continue;
         }
-        listing.push(Member {
-            entry,
-            kind: Kind::File,
-            runs: pieces,
-        })?;
+        listing.push(Member::file(entry, pieces))?;
     }
     for (count, what) in [
         (

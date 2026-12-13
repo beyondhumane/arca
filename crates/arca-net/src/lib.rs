@@ -306,7 +306,10 @@ mod windows_impl {
 
             WinHttpSendRequest(request.0, None, None, 0, 0, 0).map_err(unavailable)?;
             WinHttpReceiveResponse(request.0, std::ptr::null_mut()).map_err(unavailable)?;
-            if status(request.0) != Some(200) {
+            // The status is asked for as text and turned into a number: WinHTTP
+            // will hand it over as a number instead, but only with a flag
+            // combination that is easier to get wrong than this is to parse.
+            if header_number(request.0, WINHTTP_QUERY_STATUS_CODE) != Some(200) {
                 return Err(FetchError::Http);
             }
             // What the other end says it is going to send, if it says. A number
@@ -365,25 +368,6 @@ mod windows_impl {
         WinHttpQueryHeaders(
             request,
             which,
-            PCWSTR::null(),
-            Some(buffer.as_mut_ptr() as *mut _),
-            &mut size,
-            std::ptr::null_mut(),
-        )
-        .ok()?;
-        let end = buffer.iter().position(|c| *c == 0).unwrap_or(buffer.len());
-        String::from_utf16_lossy(&buffer[..end]).trim().parse().ok()
-    }
-
-    /// The status line's number, which is asked for as text and turned into
-    /// one: WinHTTP will hand it over as a number instead, but only with a flag
-    /// combination that is easier to get wrong than this is to parse.
-    unsafe fn status(request: *mut std::ffi::c_void) -> Option<u32> {
-        let mut buffer = [0u16; 8];
-        let mut size = (buffer.len() * 2) as u32;
-        WinHttpQueryHeaders(
-            request,
-            WINHTTP_QUERY_STATUS_CODE,
             PCWSTR::null(),
             Some(buffer.as_mut_ptr() as *mut _),
             &mut size,
@@ -457,13 +441,14 @@ mod tests {
 
 #[cfg(test)]
 mod live {
-    // Sale a la red, asi que no corre con las demas: el CI no puede depender de
-    // que GitHub conteste, ni de que la maquina tenga salida. Se lanza a mano:
+    // Goes out to the network, so it does not run with the rest: CI cannot
+    // depend on GitHub answering, nor on the machine having a way out. Run it
+    // by hand:
     //
     //     cargo test -p arca-net -- --ignored --nocapture
     #[test]
-    #[ignore = "sale a internet"]
-    fn una_peticion_de_verdad_trae_algo() {
+    #[ignore = "goes out to the internet"]
+    fn a_real_request_brings_something_back() {
         let body = super::get(
             "https://api.github.com/repos/beyondhumane/arca/releases/latest",
             "arca-net-test",
@@ -473,7 +458,7 @@ mod live {
                 println!("{} bytes", text.len());
                 println!("{}", &text[..text.len().min(200)]);
             }
-            Err(e) => println!("sin respuesta: {e}"),
+            Err(e) => println!("no answer: {e}"),
         }
     }
 }

@@ -25,7 +25,7 @@ mod themes;
 mod widgets;
 
 use crate::controller::disk::Volume;
-use crate::tree::children_of;
+use crate::tree::{children_of, leaf_of};
 use crate::*;
 use actions::*;
 use eframe::egui;
@@ -137,12 +137,8 @@ const PROPS_WALK_MOST: usize = 50_000;
 pub(crate) fn inspect(path: &std::path::Path, pinned: bool, walk: bool) -> Props {
     let meta = std::fs::symlink_metadata(path).ok();
     let is_dir = meta.as_ref().is_some_and(|m| m.is_dir());
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().to_string())
-        .unwrap_or_else(|| path.display().to_string());
     let mut props = Props {
-        name,
+        name: name_or_path(path),
         path: path.to_path_buf(),
         is_dir,
         size: meta
@@ -436,11 +432,7 @@ impl Shell {
         }
         self.follow_vault();
         if !conflict_was_open && self.controller.conflict().is_some() {
-            ctx.memory_mut(|memory| {
-                if let Some(id) = memory.focused() {
-                    memory.surrender_focus(id);
-                }
-            });
+            self.release_focus();
         }
         if self.controller.state.cut_pending.is_some() && self.cut_checked.elapsed() >= CUT_CHECK {
             self.cut_checked = std::time::Instant::now();
@@ -515,10 +507,7 @@ impl Shell {
         if !cfg!(windows) || !self.own_title_bar() {
             return 0.0;
         }
-        let fixed = ctx.input(|i| {
-            i.viewport().maximized.unwrap_or(false) || i.viewport().fullscreen.unwrap_or(false)
-        });
-        if fixed {
+        if fills_screen(ctx) {
             0.0
         } else {
             2.0 / ctx.pixels_per_point()
@@ -546,10 +535,7 @@ impl Shell {
                 egui::Stroke::new(1.0, theme::alpha(p.border, 0.9)),
                 egui::StrokeKind::Inside,
             );
-        let fixed = ctx.input(|i| {
-            i.viewport().maximized.unwrap_or(false) || i.viewport().fullscreen.unwrap_or(false)
-        });
-        if fixed {
+        if fills_screen(ctx) {
             return;
         }
         let (pos, pressed, down) = ctx.input(|i| {
@@ -685,7 +671,7 @@ impl Shell {
     /// dropping" on, a small menu asks instead. Inside an archive there is
     /// only moving.
     pub(crate) fn drop_rows(&mut self, roots: Vec<String>, target: String) {
-        if roots.is_empty() || !self.controller.can_drop() || !self.background_idle() {
+        if roots.is_empty() || !self.controller.can_change() || !self.background_idle() {
             return;
         }
         if !self.controller.on_disk() {
@@ -793,8 +779,7 @@ impl Shell {
         let p = theme::palette_of(ctx);
         let first = payload.0.first().cloned().unwrap_or_default();
         let is_dir = first.ends_with('/');
-        let leaf = first.trim_end_matches('/');
-        let leaf = leaf.rsplit('/').next().unwrap_or(leaf);
+        let leaf = leaf_of(&first);
         let name = if payload.0.len() > 1 {
             fill(s.items_carried, &[("n", &payload.0.len().to_string())])
         } else {
@@ -976,13 +961,7 @@ impl Shell {
         if matches!(kind, DialogKind::Extract { .. })
             && (self.controller.state.archive.is_none()
                 || (matches!(kind, DialogKind::Extract { only_checked: true })
-                    && !self
-                        .controller
-                        .state
-                        .active_pane()
-                        .checked
-                        .iter()
-                        .any(|checked| *checked)))
+                    && self.selected_count() == 0))
         {
             return;
         }
@@ -991,6 +970,13 @@ impl Shell {
         self.dialog = Some(rx);
         let ctx = self.ctx.clone();
         std::thread::spawn(move || {
+            let pick_many = |folders: bool| {
+                if folders {
+                    rfd::FileDialog::new().pick_folders()
+                } else {
+                    rfd::FileDialog::new().pick_files()
+                }
+            };
             let result = match kind {
                 DialogKind::Open => {
                     let dialog =
@@ -1002,11 +988,7 @@ impl Shell {
                     };
                     DialogResult::Open(dialog.pick_file())
                 }
-                DialogKind::PickInputs { folders } => DialogResult::Inputs(if folders {
-                    rfd::FileDialog::new().pick_folders()
-                } else {
-                    rfd::FileDialog::new().pick_files()
-                }),
+                DialogKind::PickInputs { folders } => DialogResult::Inputs(pick_many(folders)),
                 DialogKind::PickOutputDir => {
                     DialogResult::OutputDir(rfd::FileDialog::new().pick_folder())
                 }
@@ -1021,11 +1003,7 @@ impl Shell {
                         destination: picker.pick_folder(),
                     }
                 }
-                DialogKind::AddFiles { folders } => DialogResult::AddFiles(if folders {
-                    rfd::FileDialog::new().pick_folders()
-                } else {
-                    rfd::FileDialog::new().pick_files()
-                }),
+                DialogKind::AddFiles { folders } => DialogResult::AddFiles(pick_many(folders)),
                 DialogKind::SaveCopy { name, directory } => DialogResult::SaveCopy(
                     rfd::FileDialog::new()
                         .set_file_name(&name)
@@ -1163,10 +1141,7 @@ impl Shell {
                 let Some(archive) = self.controller.state.archive.clone() else {
                     return;
                 };
-                let name = archive
-                    .file_name()
-                    .map(|name| name.to_string_lossy().to_string())
-                    .unwrap_or_default();
+                let name = name_of(&archive);
                 let directory = archive
                     .parent()
                     .map(PathBuf::from)
@@ -1187,8 +1162,7 @@ impl Shell {
         if !self.controller.can_change() {
             return;
         }
-        let trimmed = path.trim_end_matches('/');
-        let label = trimmed.rsplit('/').next().unwrap_or(trimmed).to_string();
+        let label = leaf_of(path).to_string();
         self.renaming_in_tree = in_tree;
         self.rename_value = label.clone();
         self.focus_rename = true;
@@ -1222,13 +1196,14 @@ impl Shell {
                 self.name_value.clear();
             }
             ModalKind::NewFolder => {
+                let bad = name.is_empty() || name.contains('/') || name.contains('\\');
                 let Some(archive) = self.controller.state.archive.clone() else {
                     let carried = self.new_folder_with.take();
                     self.close_name();
                     if !self.controller.on_disk() {
                         return;
                     }
-                    if name.is_empty() || name.contains('/') || name.contains('\\') {
+                    if bad {
                         self.controller.set_notice(s.bad_name, true);
                         return;
                     }
@@ -1239,7 +1214,7 @@ impl Shell {
                     }
                     return;
                 };
-                if name.is_empty() || name.contains('/') || name.contains('\\') {
+                if bad {
                     self.controller.set_notice(s.bad_name, true);
                     self.close_name();
                     return;
@@ -1698,7 +1673,6 @@ impl Shell {
         self.release_focus();
     }
 
-    /// Hands the keyboard back to the list, out of whatever field had it.
     /// Nudge the text size by `step` points, or back to the default for 0.
     pub(super) fn step_text_size(&mut self, step: f32) {
         use crate::settings::{TEXT_DEFAULT, TEXT_LEAST, TEXT_MOST};
@@ -1714,6 +1688,7 @@ impl Shell {
         }
     }
 
+    /// Hands the keyboard back to the list, out of whatever field had it.
     fn release_focus(&self) {
         self.ctx.memory_mut(|memory| {
             if let Some(id) = memory.focused() {
@@ -1991,14 +1966,14 @@ impl Shell {
         if !modifiers.command && self.search_key(key, modifiers) {
             return;
         }
-        // The palette is a modal, which silences shortcuts below; Ctrl+K has
-        // to get through so the same key opens and closes it.
         // A file picker that never shows up must not hold the window
         // hostage; Esc lets go of it and ignores whatever it sends later.
         if key == egui::Key::Escape && self.dialog.is_some() && self.modal_kind().is_none() {
             self.dialog = None;
             return;
         }
+        // The palette is a modal, which silences shortcuts below; Ctrl+K has
+        // to get through so the same key opens and closes it.
         if self.search.is_some() && self.keymap.command_for(chord, false) == Some(Shortcut::Search)
         {
             self.search = None;
@@ -2074,14 +2049,7 @@ impl Shell {
                     self.controller.dispatch(AppAction::Up);
                 }
             }
-            Shortcut::CloseTab => {
-                if self.controller.tab_count() < 2 {
-                    self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                } else {
-                    let tab = self.controller.active_tab();
-                    self.close_tab(tab);
-                }
-            }
+            Shortcut::CloseTab => self.close_tab(self.controller.active_tab()),
             Shortcut::NewTab => self.new_tab(None),
             Shortcut::CycleTab(forward) => {
                 if self.controller.cycle_tab(forward) {
@@ -2214,14 +2182,10 @@ impl Shell {
             self.controller.dispatch(AppAction::SelectAllVisible);
             return;
         }
+        let current = self.controller.state.active_pane().cursor;
+        let under = current.and_then(|i| rows.get(i));
         if key == "space" {
-            if let Some(row) = self
-                .controller
-                .state
-                .active_pane()
-                .cursor
-                .and_then(|i| rows.get(i))
-            {
+            if let Some(row) = under {
                 let value = !self.controller.is_checked(row);
                 self.controller.dispatch(AppAction::SetChecked {
                     row: row.clone(),
@@ -2231,13 +2195,7 @@ impl Shell {
             return;
         }
         if matches!(key, "enter" | "right" | "arrowright") && !modifiers.alt {
-            if let Some(row) = self
-                .controller
-                .state
-                .active_pane()
-                .cursor
-                .and_then(|i| rows.get(i))
-            {
+            if let Some(row) = under {
                 if row.is_dir || key == "enter" {
                     let row = row.clone();
                     self.activate(&row);
@@ -2254,7 +2212,7 @@ impl Shell {
             return;
         }
         let last = rows.len() - 1;
-        let current = self.controller.state.active_pane().cursor;
+        let current = current.map(|index| index.min(last));
         let Some(index) = cursor_step(key, current, last) else {
             return;
         };
@@ -2279,10 +2237,7 @@ impl Shell {
 
     pub(crate) fn crumbs(&self) -> Vec<(String, String)> {
         let root = if let Some(archive) = &self.controller.state.archive {
-            archive
-                .file_name()
-                .map(|name| name.to_string_lossy().to_string())
-                .unwrap_or_default()
+            name_of(archive)
         } else if self.controller.on_disk() {
             self.controller.s().computer_word.to_string()
         } else {
@@ -2445,6 +2400,13 @@ fn picker_start(archive: Option<&Path>) -> Option<PathBuf> {
         .and_then(Path::parent)
         .filter(|folder| !folder.as_os_str().is_empty())
         .map(Path::to_path_buf)
+}
+
+/// Whether the window is maximized or full screen, with no edges to grab.
+fn fills_screen(ctx: &egui::Context) -> bool {
+    ctx.input(|i| {
+        i.viewport().maximized.unwrap_or(false) || i.viewport().fullscreen.unwrap_or(false)
+    })
 }
 
 /// Which way the window would grow from a pointer at `pos`, if `pos` is on

@@ -1,41 +1,7 @@
 use super::*;
-use crate::test_support::Room;
+use crate::test_support::{leftovers, make, replace, sample, Room, GO};
 use arca_core::Error;
 use std::collections::HashSet;
-
-const GO: &(dyn Fn(usize, usize, &str) -> bool + Sync) = &|_, _, _| true;
-
-fn replace(_: &Path) -> Answer {
-    Answer::Replace
-}
-
-fn sample(room: &Room) -> PathBuf {
-    let source = room.path("source");
-    fs::create_dir_all(source.join("inner")).unwrap();
-    fs::write(source.join("a.txt"), b"first contents").unwrap();
-    fs::write(source.join("inner/b.bin"), vec![7u8; 300_000]).unwrap();
-    source
-}
-
-fn make(out: &Path, inputs: &[PathBuf], format: Format) -> arca_core::Result<(u64, u64)> {
-    compress(
-        out,
-        inputs,
-        format,
-        Codec::Deflate,
-        Level::FAST,
-        GO,
-        (None, false),
-    )
-}
-
-fn leftovers(dir: &Path) -> Vec<String> {
-    fs::read_dir(dir)
-        .unwrap()
-        .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
-        .filter(|n| n.ends_with(".arca-new"))
-        .collect()
-}
 
 fn singles() -> Vec<Format> {
     let mut formats = vec![Format::Gz, Format::Bz2];
@@ -230,7 +196,7 @@ fn damaged_streams_report_errors_and_publish_nothing() {
 fn a_stop_during_creation_or_extraction_publishes_nothing() {
     let room = Room::new();
     let source = sample(&room);
-    let stop: &(dyn Fn(usize, usize, &str) -> bool + Sync) = &|_, _, _| false;
+    let stop: Notify<'_> = &|_, _, _| false;
     let small = source.join("a.txt");
     for single in singles() {
         let out = room.path(&format!("a.txt.{}", single.extension()));

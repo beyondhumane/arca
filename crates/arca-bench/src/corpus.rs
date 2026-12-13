@@ -19,14 +19,14 @@ pub enum Kind {
     Random,
 }
 
-pub(crate) struct Rng(u64);
+struct Rng(u64);
 
 impl Rng {
-    pub(crate) fn new(seed: u64) -> Self {
+    fn new(seed: u64) -> Self {
         Rng(seed)
     }
 
-    pub(crate) fn next(&mut self) -> u64 {
+    fn next(&mut self) -> u64 {
         self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
         let mut z = self.0;
         z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
@@ -77,16 +77,14 @@ struct Text<'a> {
     sentence: usize,
 }
 
-impl<'a> Text<'a> {
+impl Text<'_> {
     fn push_word(&mut self, out: &mut Vec<u8>) {
         let word = if self.rng.below(24) == 0 {
             self.rng.below(100_000).to_string()
         } else {
-            {
-                let r = self.rng.next();
-                let (a, b, c) = (r & 0x7ff, (r >> 11) & 0x7ff, (r >> 22) & 0x7ff);
-                self.words[(a * b * c / (WORDS as u64 * WORDS as u64)) as usize].clone()
-            }
+            let r = self.rng.next();
+            let (a, b, c) = (r & 0x7ff, (r >> 11) & 0x7ff, (r >> 22) & 0x7ff);
+            self.words[(a * b * c / (WORDS as u64 * WORDS as u64)) as usize].clone()
         };
         if self.column + word.len() + 1 > 72 {
             out.push(b'\n');

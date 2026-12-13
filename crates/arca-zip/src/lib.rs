@@ -13,7 +13,7 @@ mod bzip2_tests;
 pub use reader::ExtractionReader;
 pub use repair::{repair, repair_with, Recovered, Repaired, Skipped};
 
-use arca_core::{limits, Codec, Cursor, Entry, Error, Level, Method, Result};
+use arca_core::{limits, Codec, Cursor, Entry, Error, Level, Method, Progress, Result};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 
 const SIG_EOCD: u32 = 0x0605_4b50;
@@ -502,33 +502,44 @@ pub fn copy_compressed<R: Read + Seek, W: Write + ?Sized>(
     let mut reader = aes::AesReader::new(&mut bounded, &keys, cipher_len)?;
     let n = io::copy(&mut reader, dest)?;
     let computed = reader.finish()?;
+    check_auth(&mut bounded, &computed, e)?;
+    Ok(n)
+}
+
+fn check_auth<R: Read>(bounded: &mut R, computed: &[u8; aes::AUTH_CODE], e: &Entry) -> Result<()> {
     let mut auth = [0u8; aes::AUTH_CODE];
     bounded.read_exact(&mut auth)?;
-    if !aes::auth_matches(&computed, &auth) {
+    if !aes::auth_matches(computed, &auth) {
         return Err(Error::Tampered {
             name: e.name.clone(),
         });
     }
-    Ok(n)
+    Ok(())
 }
 
 /// The DOS date and time in an entry's local header, as `(date, time)`, for
 /// `ZipWriter::copy_entry`.
 pub fn dos_stamp<R: Read + Seek>(source: &mut R, e: &Entry) -> Result<(u16, u16)> {
+    let lfh = local_header(source, e)?;
+    let mut c = Cursor::new(&lfh[4..]);
+    c.skip(6, "version, flags and method")?;
+    let time_val = c.u16le("time")?;
+    let date_val = c.u16le("date")?;
+    Ok((date_val, time_val))
+}
+
+/// The fixed part of `e`'s local header, leaving `source` just past it.
+fn local_header<R: Read + Seek>(source: &mut R, e: &Entry) -> Result<[u8; LFH_FIXED]> {
     source.seek(SeekFrom::Start(e.offset))?;
     let mut lfh = [0u8; LFH_FIXED];
     source.read_exact(&mut lfh)?;
-    let mut c = Cursor::new(&lfh);
-    if c.u32le("local header signature")? != SIG_LFH {
+    if lfh[..4] != SIG_LFH.to_le_bytes() {
         return Err(Error::Format(format!(
             "'{}': no local header at offset {}",
             e.name, e.offset
         )));
     }
-    c.skip(6, "version, flags and method")?;
-    let time_val = c.u16le("time")?;
-    let date_val = c.u16le("date")?;
-    Ok((date_val, time_val))
+    Ok(lfh)
 }
 
 // Reads the local header, checks it agrees with the central directory, and
@@ -537,16 +548,8 @@ fn open_data<'a, R: Read + Seek>(
     source: &'a mut R,
     e: &Entry,
 ) -> Result<(io::Take<&'a mut R>, Crypt)> {
-    source.seek(SeekFrom::Start(e.offset))?;
-    let mut lfh = [0u8; LFH_FIXED];
-    source.read_exact(&mut lfh)?;
-    let mut c = Cursor::new(&lfh);
-    if c.u32le("local header signature")? != SIG_LFH {
-        return Err(Error::Format(format!(
-            "'{}': no local header at offset {}",
-            e.name, e.offset
-        )));
-    }
+    let lfh = local_header(source, e)?;
+    let mut c = Cursor::new(&lfh[4..]);
     c.skip(2, "version")?;
     let flags = c.u16le("flags")?;
     let method_code = c.u16le("method")?;
@@ -672,13 +675,7 @@ fn extract_inner<R: Read + Seek, W: Write>(
         // checked once everything has already been written out. Whoever called
         // this must throw away what it wrote if this fails: the bytes came from
         // a key that verified, but nothing so far proves they were not altered.
-        let mut auth = [0u8; aes::AUTH_CODE];
-        bounded.read_exact(&mut auth)?;
-        if !aes::auth_matches(&computed, &auth) {
-            return Err(Error::Tampered {
-                name: e.name.clone(),
-            });
-        }
+        check_auth(&mut bounded, &computed, e)?;
     } else {
         decompress_into(bounded, e.method, &mut cw, e.size)?;
     }
@@ -1090,7 +1087,7 @@ struct Record {
 
 pub struct ZipWriter<W: Write + Seek> {
     out: W,
-    registros: Vec<Record>,
+    records: Vec<Record>,
     pos: u64,
     stream_threads: usize,
     comment: Vec<u8>,
@@ -1100,7 +1097,7 @@ impl<W: Write + Seek> ZipWriter<W> {
     pub fn new(out: W) -> Self {
         ZipWriter {
             out,
-            registros: Vec::new(),
+            records: Vec::new(),
             pos: 0,
             stream_threads: 0,
             comment: Vec::new(),
@@ -1166,23 +1163,15 @@ impl<W: Write + Seek> ZipWriter<W> {
         let name_bytes = check_name(name_str)?;
         let method_code = method_of(codec);
         let offset = self.pos;
-        let zip_code = method_code.code()?;
-        let aes_extra = password.map(|_| aes::extra_field(zip_code));
-        let stored_code = if aes_extra.is_some() {
-            aes::METHOD_AE
-        } else {
-            zip_code
-        };
-        self.write_lfh(
+        let encrypted = password.is_some();
+        let header = self.write_lfh(
             &name_bytes,
-            stored_code,
+            method_code,
+            encrypted,
             date_val,
             time_val,
-            aes_extra.as_deref(),
             None,
         )?;
-        let extra_offset = offset + LFH_FIXED as u64 + name_bytes.len() as u64;
-        let extra_len = EXTRA_Z64 + aes_extra.as_ref().map_or(0, |x| x.len());
 
         let mut hasher = crc32fast::Hasher::new();
 
@@ -1199,11 +1188,7 @@ impl<W: Write + Seek> ZipWriter<W> {
                 (comp, un, hasher.finalize())
             }
             Some(pw) => {
-                let salt = aes::random_salt()?;
-                let keys = aes::derive(pw, &salt);
-                self.out.write_all(&salt)?;
-                self.out.write_all(&aes::verifier_of(&keys))?;
-                let sink = aes::AesWriter::new(&mut self.out, &keys)?;
+                let sink = start_aes(&mut self.out, pw)?;
                 let (sink, cipher_len, un) = compress_stream(
                     &mut data,
                     sink,
@@ -1223,8 +1208,7 @@ impl<W: Write + Seek> ZipWriter<W> {
         self.close_entry(
             name_bytes,
             offset,
-            extra_offset,
-            extra_len,
+            header,
             crc_val,
             comp_size,
             uncompressed,
@@ -1232,7 +1216,7 @@ impl<W: Write + Seek> ZipWriter<W> {
             date_val,
             time_val,
             name_str.ends_with('/'),
-            aes_extra.is_some(),
+            encrypted,
         )
     }
 
@@ -1294,32 +1278,20 @@ impl<W: Write + Seek> ZipWriter<W> {
         let (date_val, time_val) = stamp;
         let name_bytes = check_name(name_str)?;
         let offset = self.pos;
-        let zip_code = method_code.code()?;
-        let aes_extra = password.map(|_| aes::extra_field(zip_code));
-        let stored_code = if aes_extra.is_some() {
-            aes::METHOD_AE
-        } else {
-            zip_code
-        };
-        self.write_lfh(
+        let encrypted = password.is_some();
+        let header = self.write_lfh(
             &name_bytes,
-            stored_code,
+            method_code,
+            encrypted,
             date_val,
             time_val,
-            aes_extra.as_deref(),
             None,
         )?;
-        let extra_offset = offset + LFH_FIXED as u64 + name_bytes.len() as u64;
-        let extra_len = EXTRA_Z64 + aes_extra.as_ref().map_or(0, |x| x.len());
 
         let (comp_size, stored_crc) = match password {
             None => (body(&mut self.out)?, crc_val),
             Some(pw) => {
-                let salt = aes::random_salt()?;
-                let keys = aes::derive(pw, &salt);
-                self.out.write_all(&salt)?;
-                self.out.write_all(&aes::verifier_of(&keys))?;
-                let mut sink = aes::AesWriter::new(&mut self.out, &keys)?;
+                let mut sink = start_aes(&mut self.out, pw)?;
                 body(&mut sink)?;
                 let (_, auth, written) = sink.finish();
                 self.out.write_all(&auth)?;
@@ -1330,8 +1302,7 @@ impl<W: Write + Seek> ZipWriter<W> {
         self.close_entry(
             name_bytes,
             offset,
-            extra_offset,
-            extra_len,
+            header,
             stored_crc,
             comp_size,
             uncompressed,
@@ -1339,7 +1310,7 @@ impl<W: Write + Seek> ZipWriter<W> {
             date_val,
             time_val,
             name_str.ends_with('/'),
-            password.is_some(),
+            encrypted,
         )
     }
 
@@ -1360,16 +1331,8 @@ impl<W: Write + Seek> ZipWriter<W> {
         kept: &Kept,
         rename: Option<&str>,
     ) -> Result<()> {
-        source.seek(SeekFrom::Start(e.offset))?;
-        let mut lfh = [0u8; LFH_FIXED];
-        source.read_exact(&mut lfh)?;
-        let mut c = Cursor::new(&lfh);
-        if c.u32le("local header signature")? != SIG_LFH {
-            return Err(Error::Format(format!(
-                "'{}': no local header at offset {}",
-                e.name, e.offset
-            )));
-        }
+        let lfh = local_header(source, e)?;
+        let mut c = Cursor::new(&lfh[4..]);
         c.skip(2, "version")?;
         let local_flags = c.u16le("flags")?;
         c.skip(18, "method, time, checksum and sizes")?;
@@ -1425,7 +1388,7 @@ impl<W: Write + Seek> ZipWriter<W> {
             written += d.len() as u64;
         }
         self.pos = offset + written;
-        self.registros.push(Record {
+        self.records.push(Record {
             name_str: name_bytes,
             crc_val,
             comp_size: e.compressed_size,
@@ -1451,7 +1414,7 @@ impl<W: Write + Seek> ZipWriter<W> {
     // through `copy_entry` because its encryption changed. Its flags and its
     // AES field are the new ones.
     fn keep_metadata(&mut self, kept: &Kept) {
-        if let Some(r) = self.registros.last_mut() {
+        if let Some(r) = self.records.last_mut() {
             r.kept = Some(Kept {
                 needed: 45,
                 flags: if r.encrypted { 0x0801 } else { 0x0800 },
@@ -1476,16 +1439,13 @@ impl<W: Write + Seek> ZipWriter<W> {
         let (date_val, time_val) = arca_core::unix_to_dos(mtime.unwrap_or(0));
         let name_bytes = check_name(name_str)?;
         let offset = self.pos;
-        let zip_code = method_code.code()?;
-        let aes_extra = encrypted.then(|| aes::extra_field(zip_code));
-        let stored_code = if encrypted { aes::METHOD_AE } else { zip_code };
         let comp_size = body.len() as u64;
         let header = self.write_lfh(
             &name_bytes,
-            stored_code,
+            method_code,
+            encrypted,
             date_val,
             time_val,
-            aes_extra.as_deref(),
             Some((crc_val, comp_size, uncompressed)),
         )?;
         self.out.write_all(body)?;
@@ -1509,8 +1469,7 @@ impl<W: Write + Seek> ZipWriter<W> {
         &mut self,
         name_bytes: Vec<u8>,
         offset: u64,
-        extra_offset: u64,
-        extra_len: usize,
+        header: u64,
         crc_val: u32,
         comp_size: u64,
         uncompressed: u64,
@@ -1520,28 +1479,13 @@ impl<W: Write + Seek> ZipWriter<W> {
         is_directory: bool,
         encrypted: bool,
     ) -> Result<()> {
-        let fin = extra_offset + extra_len as u64 + comp_size;
-        let sat_u = uncompressed >= 0xFFFF_FFFF;
-        let sat_c = comp_size >= 0xFFFF_FFFF;
+        let fin = offset + header + comp_size;
         self.out.seek(SeekFrom::Start(offset + 14))?;
         self.out.write_all(&crc_val.to_le_bytes())?;
-        self.out.write_all(
-            &(if sat_c {
-                0xFFFF_FFFFu32
-            } else {
-                comp_size as u32
-            })
-            .to_le_bytes(),
-        )?;
-        self.out.write_all(
-            &(if sat_u {
-                0xFFFF_FFFFu32
-            } else {
-                uncompressed as u32
-            })
-            .to_le_bytes(),
-        )?;
-        self.out.seek(SeekFrom::Start(extra_offset + 4))?;
+        self.out.write_all(&clamp32(comp_size).to_le_bytes())?;
+        self.out.write_all(&clamp32(uncompressed).to_le_bytes())?;
+        let zip64_sizes = offset + (LFH_FIXED + name_bytes.len() + 4) as u64;
+        self.out.seek(SeekFrom::Start(zip64_sizes))?;
         self.out.write_all(&uncompressed.to_le_bytes())?;
         self.out.write_all(&comp_size.to_le_bytes())?;
         self.out.seek(SeekFrom::Start(fin))?;
@@ -1574,7 +1518,7 @@ impl<W: Write + Seek> ZipWriter<W> {
         is_directory: bool,
         encrypted: bool,
     ) -> Result<()> {
-        self.registros.push(Record {
+        self.records.push(Record {
             name_str: name_bytes,
             crc_val,
             comp_size,
@@ -1604,17 +1548,20 @@ impl<W: Write + Seek> ZipWriter<W> {
     fn write_lfh(
         &mut self,
         name_str: &[u8],
-        method_code: u16,
+        method: Method,
+        encrypted: bool,
         date_val: u16,
         time_val: u16,
-        aes_extra: Option<&[u8]>,
         known: Option<(u32, u64, u64)>,
     ) -> Result<u64> {
+        let zip_code = method.code()?;
+        let aes_extra = encrypted.then(|| aes::extra_field(zip_code));
+        let method_code = if encrypted { aes::METHOD_AE } else { zip_code };
         let (crc_val, comp_size, uncompressed) = known.unwrap_or((0, 0, 0));
-        let short = |n: u64| n.min(0xFFFF_FFFF) as u32;
         let zip64 = known.is_none_or(|(_, c, u)| c >= 0xFFFF_FFFF || u >= 0xFFFF_FFFF);
-        let extra_len = if zip64 { EXTRA_Z64 } else { 0 } + aes_extra.map_or(0, |x| x.len());
-        let flags: u16 = if aes_extra.is_some() { 0x0801 } else { 0x0800 };
+        let extra_len =
+            if zip64 { EXTRA_Z64 } else { 0 } + aes_extra.as_ref().map_or(0, |x| x.len());
+        let flags: u16 = if encrypted { 0x0801 } else { 0x0800 };
         let mut h = Vec::with_capacity(LFH_FIXED + name_str.len() + extra_len);
         h.extend_from_slice(&SIG_LFH.to_le_bytes());
         h.extend_from_slice(&45u16.to_le_bytes());
@@ -1623,19 +1570,19 @@ impl<W: Write + Seek> ZipWriter<W> {
         h.extend_from_slice(&time_val.to_le_bytes());
         h.extend_from_slice(&date_val.to_le_bytes());
         h.extend_from_slice(&crc_val.to_le_bytes());
-        h.extend_from_slice(&short(comp_size).to_le_bytes());
-        h.extend_from_slice(&short(uncompressed).to_le_bytes());
+        h.extend_from_slice(&clamp32(comp_size).to_le_bytes());
+        h.extend_from_slice(&clamp32(uncompressed).to_le_bytes());
         h.extend_from_slice(&(name_str.len() as u16).to_le_bytes());
         h.extend_from_slice(&(extra_len as u16).to_le_bytes());
         h.extend_from_slice(name_str);
         if zip64 {
-            h.extend_from_slice(&0x0001u16.to_le_bytes());
+            h.extend_from_slice(&EXTRA_ZIP64.to_le_bytes());
             h.extend_from_slice(&16u16.to_le_bytes());
             h.extend_from_slice(&uncompressed.to_le_bytes());
             h.extend_from_slice(&comp_size.to_le_bytes());
         }
         if let Some(x) = aes_extra {
-            h.extend_from_slice(x);
+            h.extend_from_slice(&x);
         }
         self.out.write_all(&h)?;
         Ok(h.len() as u64)
@@ -1645,15 +1592,15 @@ impl<W: Write + Seek> ZipWriter<W> {
         let cd_offset = self.pos;
         let mut cd_size = 0u64;
 
-        for r in &self.registros {
+        for r in &self.records {
             let sat_u = r.uncompressed >= 0xFFFF_FFFF;
             let sat_c = r.comp_size >= 0xFFFF_FFFF;
             let sat_o = r.offset >= 0xFFFF_FFFF;
-            let extra: Vec<u8> = if sat_u || sat_c || sat_o {
-                let cuerpo = 8 * (sat_u as usize + sat_c as usize + sat_o as usize);
-                let mut e = Vec::with_capacity(4 + cuerpo);
-                e.extend_from_slice(&0x0001u16.to_le_bytes());
-                e.extend_from_slice(&(cuerpo as u16).to_le_bytes());
+            let mut extra: Vec<u8> = if sat_u || sat_c || sat_o {
+                let body_len = 8 * (sat_u as usize + sat_c as usize + sat_o as usize);
+                let mut e = Vec::with_capacity(4 + body_len);
+                e.extend_from_slice(&EXTRA_ZIP64.to_le_bytes());
+                e.extend_from_slice(&(body_len as u16).to_le_bytes());
                 if sat_u {
                     e.extend_from_slice(&r.uncompressed.to_le_bytes());
                 }
@@ -1669,7 +1616,6 @@ impl<W: Write + Seek> ZipWriter<W> {
             };
             // The reader looks the AES field up in the central directory, so it
             // has to be here too and not only in the local header.
-            let mut extra = extra;
             let zip64 = !extra.is_empty();
             if r.encrypted {
                 extra.extend_from_slice(&aes::extra_field(r.real_method));
@@ -1716,15 +1662,15 @@ impl<W: Write + Seek> ZipWriter<W> {
             h.extend_from_slice(&r.time_val.to_le_bytes());
             h.extend_from_slice(&r.date_val.to_le_bytes());
             h.extend_from_slice(&r.crc_val.to_le_bytes());
-            h.extend_from_slice(&(r.comp_size.min(0xFFFF_FFFF) as u32).to_le_bytes());
-            h.extend_from_slice(&(r.uncompressed.min(0xFFFF_FFFF) as u32).to_le_bytes());
+            h.extend_from_slice(&clamp32(r.comp_size).to_le_bytes());
+            h.extend_from_slice(&clamp32(r.uncompressed).to_le_bytes());
             h.extend_from_slice(&(r.name_str.len() as u16).to_le_bytes());
             h.extend_from_slice(&(extra.len() as u16).to_le_bytes());
             h.extend_from_slice(&(comment.len() as u16).to_le_bytes());
             h.extend_from_slice(&0u16.to_le_bytes());
             h.extend_from_slice(&internal.to_le_bytes());
             h.extend_from_slice(&external.to_le_bytes());
-            h.extend_from_slice(&(r.offset.min(0xFFFF_FFFF) as u32).to_le_bytes());
+            h.extend_from_slice(&clamp32(r.offset).to_le_bytes());
             h.extend_from_slice(&r.name_str);
             h.extend_from_slice(&extra);
             h.extend_from_slice(comment);
@@ -1733,11 +1679,11 @@ impl<W: Write + Seek> ZipWriter<W> {
             cd_size += h.len() as u64;
         }
 
-        let n = self.registros.len() as u64;
-        let necesita_z64 =
+        let n = self.records.len() as u64;
+        let needs_zip64 =
             n >= u16::MAX as u64 || cd_offset >= 0xFFFF_FFFF || cd_size >= 0xFFFF_FFFF;
 
-        if necesita_z64 {
+        if needs_zip64 {
             let z_off = cd_offset + cd_size;
             let mut z = Vec::with_capacity(76);
             z.extend_from_slice(&SIG_EOCD64.to_le_bytes());
@@ -1763,8 +1709,8 @@ impl<W: Write + Seek> ZipWriter<W> {
         e.extend_from_slice(&0u16.to_le_bytes());
         e.extend_from_slice(&(n.min(0xFFFF) as u16).to_le_bytes());
         e.extend_from_slice(&(n.min(0xFFFF) as u16).to_le_bytes());
-        e.extend_from_slice(&(cd_size.min(0xFFFF_FFFF) as u32).to_le_bytes());
-        e.extend_from_slice(&(cd_offset.min(0xFFFF_FFFF) as u32).to_le_bytes());
+        e.extend_from_slice(&clamp32(cd_size).to_le_bytes());
+        e.extend_from_slice(&clamp32(cd_offset).to_le_bytes());
         e.extend_from_slice(&(self.comment.len() as u16).to_le_bytes());
         e.extend_from_slice(&self.comment);
         self.out.write_all(&e)?;
@@ -1808,10 +1754,9 @@ fn compress_stream<R: Read, S: Write>(
     threads: usize,
 ) -> Result<(S, u64, u64)> {
     let mut counter = Counter::new(sink);
-    let mut uncompressed = 0u64;
     let mut buf = vec![0u8; STREAM_BUF];
 
-    match method_code {
+    let uncompressed = match method_code {
         Method::Lzma
         | Method::Lzma2
         | Method::Bzip2
@@ -1827,57 +1772,63 @@ fn compress_stream<R: Read, S: Write>(
                 "RAR is not a ZIP compression method".into(),
             ))
         }
-        Method::Store => loop {
-            let n = data.read(&mut buf)?;
-            if n == 0 {
-                break;
-            }
-            hasher.update(&buf[..n]);
-            counter.write_all(&buf[..n])?;
-            uncompressed += n as u64;
-        },
+        Method::Store => copy_hashed(data, &mut counter, &mut buf, hasher)?,
         Method::Deflate => {
             let mut enc = deflate::deflater(counter, level);
-            loop {
-                let n = data.read(&mut buf)?;
-                if n == 0 {
-                    break;
-                }
-                hasher.update(&buf[..n]);
-                enc.write_all(&buf[..n])?;
-                uncompressed += n as u64;
-            }
+            let n = copy_hashed(data, &mut enc, &mut buf, hasher)?;
             counter = enc.finish()?;
+            n
         }
+        #[cfg(feature = "codecs-native")]
         Method::Zstd => {
-            #[cfg(feature = "codecs-native")]
-            {
-                let mut enc = zstd::stream::write::Encoder::new(counter, level.to_zstd())
-                    .map_err(Error::Io)?;
-                enc.multithread(zstd_workers(threads)).map_err(Error::Io)?;
-                loop {
-                    let n = data.read(&mut buf)?;
-                    if n == 0 {
-                        break;
-                    }
-                    hasher.update(&buf[..n]);
-                    enc.write_all(&buf[..n])?;
-                    uncompressed += n as u64;
-                }
-                counter = enc.finish().map_err(Error::Io)?;
-            }
-            #[cfg(not(feature = "codecs-native"))]
-            {
-                let _ = (counter, threads);
-                return Err(Error::Unsupported(
-                    "this binary was built without Zstandard".into(),
-                ));
-            }
+            let mut enc =
+                zstd::stream::write::Encoder::new(counter, level.to_zstd()).map_err(Error::Io)?;
+            enc.multithread(zstd_workers(threads)).map_err(Error::Io)?;
+            let n = copy_hashed(data, &mut enc, &mut buf, hasher)?;
+            counter = enc.finish().map_err(Error::Io)?;
+            n
         }
-    }
+        #[cfg(not(feature = "codecs-native"))]
+        Method::Zstd => {
+            let _ = threads;
+            return Err(Error::Unsupported(
+                "this binary was built without Zstandard".into(),
+            ));
+        }
+    };
 
     let comp_size = counter.written;
     Ok((counter.inner, comp_size, uncompressed))
+}
+
+fn copy_hashed<R: Read, W: Write>(
+    data: &mut R,
+    out: &mut W,
+    buf: &mut [u8],
+    hasher: &mut crc32fast::Hasher,
+) -> Result<u64> {
+    let mut copied = 0u64;
+    loop {
+        let n = data.read(buf)?;
+        if n == 0 {
+            return Ok(copied);
+        }
+        hasher.update(&buf[..n]);
+        out.write_all(&buf[..n])?;
+        copied += n as u64;
+    }
+}
+
+fn start_aes<'a, W: Write>(out: &'a mut W, password: &str) -> Result<aes::AesWriter<&'a mut W>> {
+    let salt = aes::random_salt()?;
+    let keys = aes::derive(password, &salt);
+    out.write_all(&salt)?;
+    out.write_all(&aes::verifier_of(&keys))?;
+    aes::AesWriter::new(out, &keys)
+}
+
+fn clamp32(n: u64) -> u32 {
+    n.min(0xFFFF_FFFF) as u32
 }
 
 fn check_name(name_str: &str) -> Result<Vec<u8>> {
@@ -1928,10 +1879,7 @@ pub fn rewrite_password(
     out: &std::path::Path,
     current: Option<&str>,
     new: Option<&str>,
-    // Told how far along this is, and answers whether to carry on: false is
-    // somebody pressing stop, and the rewrite gives up where it stands rather
-    // than finishing a copy nobody is waiting for.
-    notify: &(dyn Fn(usize, usize, &str) -> bool + Sync),
+    notify: &Progress,
 ) -> Result<u64> {
     rewrite(
         archive,
@@ -1974,10 +1922,7 @@ pub fn add_entries(
     out: &std::path::Path,
     password: Option<&str>,
     extra: &[Addition],
-    // Told how far along this is, and answers whether to carry on: false is
-    // somebody pressing stop, and the rewrite gives up where it stands rather
-    // than finishing a copy nobody is waiting for.
-    notify: &(dyn Fn(usize, usize, &str) -> bool + Sync),
+    notify: &Progress,
 ) -> Result<u64> {
     // Compared with the separator the format actually specifies. Windows tools
     // write backslashes into zips, and an existing `a\b.txt` measured against a
@@ -2015,10 +1960,7 @@ pub fn remove_entries(
     out: &std::path::Path,
     password: Option<&str>,
     keep: &dyn Fn(&Entry) -> bool,
-    // Told how far along this is, and answers whether to carry on: false is
-    // somebody pressing stop, and the rewrite gives up where it stands rather
-    // than finishing a copy nobody is waiting for.
-    notify: &(dyn Fn(usize, usize, &str) -> bool + Sync),
+    notify: &Progress,
 ) -> Result<u64> {
     rewrite(
         archive,
@@ -2055,10 +1997,7 @@ pub fn rename_entries(
     out: &std::path::Path,
     password: Option<&str>,
     name: &dyn Fn(&Entry) -> String,
-    // Told how far along this is, and answers whether to carry on: false is
-    // somebody pressing stop, and the rewrite gives up where it stands rather
-    // than finishing a copy nobody is waiting for.
-    notify: &(dyn Fn(usize, usize, &str) -> bool + Sync),
+    notify: &Progress,
 ) -> Result<u64> {
     rewrite(
         archive,
@@ -2089,7 +2028,7 @@ pub fn set_comments(
     archive: &std::path::Path,
     out: &std::path::Path,
     comments: &Comments<'_>,
-    notify: &(dyn Fn(usize, usize, &str) -> bool + Sync),
+    notify: &Progress,
 ) -> Result<u64> {
     rewrite(
         archive,
@@ -2114,10 +2053,7 @@ fn rewrite(
     name: &dyn Fn(&Entry) -> String,
     extra: &[Addition],
     comments: &Comments<'_>,
-    // Told how far along this is, and answers whether to carry on: false is
-    // somebody pressing stop, and the rewrite gives up where it stands rather
-    // than finishing a copy nobody is waiting for.
-    notify: &(dyn Fn(usize, usize, &str) -> bool + Sync),
+    notify: &Progress,
 ) -> Result<u64> {
     use rayon::prelude::*;
     use std::fs::File;
@@ -2406,9 +2342,6 @@ pub struct Source {
     pub name: String,
     pub size: u64,
     pub mtime: i64,
-    // The codec travels with the file rather than sitting in the call, so a
-    // paste into an open archive can use whatever the window is set to without
-    // the rewrite having to know about it. See [`Addition`].
     pub codec: Codec,
     pub level: Level,
 }
@@ -2557,7 +2490,7 @@ pub fn create_zip(
     files: &[Source],
     threads: usize,
     password: Option<&str>,
-    notify: &(dyn Fn(usize, usize, &str) -> bool + Sync),
+    notify: &Progress,
 ) -> Result<()> {
     let outcome = write_zip(out, files, threads, password, notify);
     if outcome.is_err() {
@@ -2573,7 +2506,7 @@ fn write_zip(
     files: &[Source],
     threads: usize,
     password: Option<&str>,
-    notify: &(dyn Fn(usize, usize, &str) -> bool + Sync),
+    notify: &Progress,
 ) -> Result<()> {
     let f = std::fs::File::create(out)?;
     let w = io::BufWriter::with_capacity(STREAM_BUF, f);
@@ -2589,7 +2522,7 @@ pub fn create_zip_into<W: Write + Seek>(
     files: &[Source],
     threads: usize,
     password: Option<&str>,
-    notify: &(dyn Fn(usize, usize, &str) -> bool + Sync),
+    notify: &Progress,
 ) -> Result<W> {
     let mut w = ZipWriter::after(out)?;
     let total = files.len();
@@ -2600,23 +2533,8 @@ pub fn create_zip_into<W: Write + Seek>(
     Ok(out)
 }
 
-/// Compresses `files` on every core and writes them into `w` in order.
-///
-/// This is what makes a zip worth having over the formats that pack everything
-/// into one stream: each entry is compressed on its own, so a hundred files can
-/// go through a hundred compressions at once and only the writing is left to a
-/// single thread. Nothing about the file that comes out says it was made this
-/// way -- it is an ordinary zip.
-///
-/// Files are read ahead of the writer only while what is in flight stays
-/// within a budget, so the memory held at once stays bounded, and one too big
-/// for the whole budget is streamed straight through instead.
-/// Streaming deflate uses a single core; zstd shares the requested thread budget
-/// with the streaming caller.
-///
-/// Sealing happens inside the worker on purpose: deriving the key is a thousand
-/// rounds of PBKDF2 per entry, and doing it back in the writer would put all of
-/// them on one thread.
+/// Compresses `files` on every core and writes them into `w` in order, as
+/// [`create_zip`] describes.
 ///
 /// `done` and `total` are how far along the whole job is, not just this call:
 /// adding to an archive copies what was already in it first, and the count has
@@ -2628,7 +2546,7 @@ fn write_in_parallel<W: Write + Seek>(
     password: Option<&str>,
     done: &std::sync::atomic::AtomicUsize,
     total: usize,
-    notify: &(dyn Fn(usize, usize, &str) -> bool + Sync),
+    notify: &Progress,
 ) -> Result<u64> {
     use std::sync::atomic::Ordering;
 
@@ -3221,7 +3139,7 @@ mod tests {
                 None,
             )
             .unwrap();
-            let r = w.registros.last_mut().unwrap();
+            let r = w.records.last_mut().unwrap();
             if name == "run.sh" {
                 r.name_str = b"caf\x82.sh".to_vec();
             }
@@ -3441,6 +3359,38 @@ mod tests {
         assert!(dos_stamp(&mut IoCursor::new(buf.clone()), &e).is_err());
         e.offset = u64::MAX - 4;
         assert!(dos_stamp(&mut IoCursor::new(buf), &e).is_err());
+    }
+
+    #[test]
+    fn copying_an_entry_whose_local_header_is_missing_or_cut_short_is_an_error() {
+        let mut w = ZipWriter::new(IoCursor::new(Vec::new()));
+        w.add("a.txt", &b"aaaa"[..], Codec::Store, Level::NORMAL, None)
+            .unwrap();
+        let buf = w.finish().unwrap().into_inner();
+        let a = ZipArchive::open(IoCursor::new(buf.clone())).unwrap();
+        let (mut e, k) = (a.entries_list[0].clone(), a.kept[0].clone());
+        let real = e.offset;
+        for (source, offset) in [
+            (&buf[..20], real),
+            (&buf[..40], real),
+            (&buf[..], 5),
+            (&buf[..], u64::MAX - 4),
+        ] {
+            e.offset = offset;
+            for rename in [None, Some("b.txt")] {
+                let mut w = ZipWriter::new(IoCursor::new(Vec::new()));
+                let r = w.copy_raw(&mut IoCursor::new(source.to_vec()), &e, &k, rename);
+                assert!(r.is_err(), "{} bytes, offset {offset}", source.len());
+            }
+        }
+        e.offset = 5;
+        let err = ZipWriter::new(IoCursor::new(Vec::new()))
+            .copy_raw(&mut IoCursor::new(buf), &e, &k, None)
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("no local header at offset 5"),
+            "{err}"
+        );
     }
 
     #[test]
@@ -4791,13 +4741,13 @@ mod tests {
             .unwrap();
         w.add("b.txt", &b"dos"[..], Codec::Store, Level::STORE, None)
             .unwrap();
-        w.registros[0].kept = Some(Kept {
+        w.records[0].kept = Some(Kept {
             made_by: 0x031E,
             needed: 20,
             flags: 0x0800,
             method: 0,
-            time: w.registros[0].time_val,
-            date: w.registros[0].date_val,
+            time: w.records[0].time_val,
+            date: w.records[0].date_val,
             comment: "nota de la entrada".as_bytes().to_vec(),
             ..Kept::default()
         });

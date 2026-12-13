@@ -1,19 +1,17 @@
 //! Repairing a damaged archive, and offering the copy that comes out.
 
-use super::theme::{hex, palette_of};
 use super::widgets::*;
 use super::*;
-use eframe::egui::{self, RichText};
+use eframe::egui;
 
 impl Shell {
     pub(super) fn repaired_dialog(&mut self, ui: &mut egui::Ui) {
         let s = self.controller.s();
-        let p = palette_of(ui.ctx());
         let Some(offer) = self.controller.repair_offer() else {
             return;
         };
         heading(ui, s.repair_title);
-        ui.label(RichText::new(&offer.text).color(hex(p.muted)));
+        muted(ui, &offer.text);
         let mut answer = None;
         Self::footer_buttons(ui, |ui| {
             if primary_button(ui, s.open_repaired, true).clicked() {

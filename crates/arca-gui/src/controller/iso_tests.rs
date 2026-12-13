@@ -1,20 +1,11 @@
+use super::jobs_tests::{refuses_every_edit, settle};
 use super::*;
-use crate::i18n::Lang;
-use std::time::Duration;
+use crate::test_support::GO;
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../arca-iso/tests/fixtures")
         .join(name)
-}
-
-fn settle(controller: &mut AppController) {
-    let limit = Instant::now() + Duration::from_secs(10);
-    while controller.state.busy || controller.working() {
-        controller.receive();
-        assert!(Instant::now() < limit, "listing worker did not complete");
-        std::thread::sleep(Duration::from_millis(1));
-    }
 }
 
 #[test]
@@ -36,66 +27,24 @@ fn an_iso_opens_read_only_and_says_what_it_left_out() {
 #[test]
 fn single_entries_preview_and_extract_by_index() {
     let archive = fixture("rockridge.iso");
-    let entries = list_entries(&archive, None, &|_, _, _| true).unwrap().0;
+    let entries = list_entries(&archive, None, GO).unwrap().0;
     let index = entries.iter().position(|e| e.name == "readme.txt").unwrap();
     let mut out = Vec::new();
-    read_entry(&archive, index, &mut out, None, &|_, _, _| true).unwrap();
+    read_entry(&archive, index, &mut out, None, GO).unwrap();
     assert_eq!(out, b"hello from arca\n");
-    let path = extract_one(&archive, &entries[index], None, &|_, _, _| true).unwrap();
+    let path = extract_one(&archive, &entries[index], None, GO).unwrap();
     assert_eq!(fs::read(path).unwrap(), b"hello from arca\n");
-    let (good, bad) = test_archive(&archive, None, None, &|_, _, _| true).unwrap();
+    let (good, bad) = test_archive(&archive, None, None, GO).unwrap();
     assert_eq!((good, bad.len()), (5, 0));
     let only: HashSet<String> = ["readme.txt".to_string()].into();
-    let (good, bad) = test_archive(&archive, Some(&only), None, &|_, _, _| true).unwrap();
+    let (good, bad) = test_archive(&archive, Some(&only), None, GO).unwrap();
     assert_eq!((good, bad.len()), (1, 0));
 }
 
 #[test]
 fn iso_mutation_jobs_are_rejected_before_touching_the_image() {
     let archive = fixture("plain.iso");
-    let before = fs::read(&archive).unwrap();
-    let jobs = vec![
-        Job::Password {
-            archive: archive.clone(),
-            current: None,
-            new: Some("no".into()),
-        },
-        Job::Delete {
-            archive: archive.clone(),
-            names: vec!["README.TXT".into()],
-            password: None,
-        },
-        Job::Rename {
-            archive: archive.clone(),
-            from: "README.TXT".into(),
-            to: "NEW.TXT".into(),
-            folder: false,
-            password: None,
-        },
-        Job::Move {
-            archive: archive.clone(),
-            moves: vec![("README.TXT".into(), "DOCS/README.TXT".into())],
-            password: None,
-        },
-        Job::NewFolder {
-            archive: archive.clone(),
-            name: "new/".into(),
-            password: None,
-        },
-        Job::Add {
-            archive: archive.clone(),
-            inputs: vec![],
-            dir: String::new(),
-            codec: Codec::Store,
-            level: Level::STORE,
-            password: None,
-        },
-    ];
-    for job in jobs {
-        let result = run_job_blocking(job, strings(Lang::En), &|_, _, _| true, &|_| Answer::Cancel);
-        assert!(result.unwrap_err().contains("read-only"));
-        assert_eq!(fs::read(&archive).unwrap(), before);
-    }
+    refuses_every_edit(&archive, "README.TXT", &["read-only"]);
     let mut controller = AppController::new(Settings::default());
     controller.state.format = Format::Iso;
     controller.prepare_compress(Vec::new());

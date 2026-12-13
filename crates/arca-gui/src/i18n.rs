@@ -6,7 +6,6 @@ pub enum Lang {
 }
 
 impl Lang {
-    #[cfg(test)]
     pub const ALL: [Lang; 3] = [Lang::En, Lang::Es, Lang::Uk];
 
     pub fn code(self) -> &'static str {
@@ -298,6 +297,7 @@ pub struct Strings {
     pub cut_word: &'static str,
     pub paste_word: &'static str,
     pub clipboard_failed: &'static str,
+    pub cut_kept_as_copy: &'static str,
     pub on_clipboard: &'static str,
     pub adding: &'static str,
     pub added: &'static str,
@@ -871,6 +871,7 @@ const EN: Strings = Strings {
     cut_word: "Cut",
     paste_word: "Paste",
     clipboard_failed: "the clipboard would not take it: {why}",
+    cut_kept_as_copy: "Copied rather than cut: not all of it can be taken out of the archive without losing something",
     on_clipboard: "Ready to paste: {n}",
     adding: "Adding to the archive",
     added: "{n} added",
@@ -1172,7 +1173,7 @@ const EN: Strings = Strings {
     repair_title: "Repair finished",
     open_repaired: "Open the repaired copy",
     keys_commands: "Commands",
-    keys_hint: "Choose Change and press the keys you want. Esc cancels.",
+    keys_hint: "Click a command and press the keys you want. Esc cancels.",
     keys_press: "Press the new keys…",
     keys_none: "None",
     keys_change: "Change",
@@ -1441,6 +1442,7 @@ const ES: Strings = Strings {
     cut_word: "Cortar",
     paste_word: "Pegar",
     clipboard_failed: "el portapapeles no lo aceptó: {why}",
+    cut_kept_as_copy: "Copiado en vez de cortado: no todo se puede sacar del archivo sin perder algo",
     on_clipboard: "Listos para pegar: {n}",
     adding: "Añadiendo al archivo",
     added: "Añadidos: {n}",
@@ -1742,7 +1744,7 @@ const ES: Strings = Strings {
     repair_title: "Reparación terminada",
     open_repaired: "Abrir la copia reparada",
     keys_commands: "Comandos",
-    keys_hint: "Elige Cambiar y pulsa las teclas que quieras. Esc cancela.",
+    keys_hint: "Haz clic en un comando y pulsa las teclas que quieras. Esc cancela.",
     keys_press: "Pulsa la nueva combinación…",
     keys_none: "Ninguno",
     keys_change: "Cambiar",
@@ -2011,6 +2013,7 @@ const UK: Strings = Strings {
     cut_word: "Вирізати",
     paste_word: "Вставити",
     clipboard_failed: "буфер обміну не прийняв дані: {why}",
+    cut_kept_as_copy: "Скопійовано, а не вирізано: не все можна вилучити з архіву без втрат",
     on_clipboard: "Готово до вставлення: {n}",
     adding: "Додавання до архіву",
     added: "Додано: {n}",
@@ -2312,7 +2315,7 @@ const UK: Strings = Strings {
     repair_title: "Відновлення завершено",
     open_repaired: "Відкрити відновлену копію",
     keys_commands: "Команди",
-    keys_hint: "Виберіть «Змінити» і натисніть потрібні клавіші. Esc скасовує.",
+    keys_hint: "Клацніть команду й натисніть потрібні клавіші. Esc скасовує.",
     keys_press: "Натисніть нову комбінацію…",
     keys_none: "Немає",
     keys_change: "Змінити",
@@ -2338,16 +2341,19 @@ pub fn strings(l: Lang) -> &'static Strings {
 
 #[cfg(test)]
 mod tests {
-    /// Each field of a table as written, with the placeholders its text holds.
-    fn placeholders(table: &str) -> std::collections::BTreeMap<String, Vec<String>> {
-        let source = include_str!("i18n.rs");
-        let block = source
-            .split(&format!("const {table}: Strings = Strings {{"))
+    /// The table `name` as written in this file.
+    fn table(name: &str) -> &'static str {
+        include_str!("i18n.rs")
+            .split(&format!("const {name}: Strings = Strings {{"))
             .nth(1)
             .and_then(|rest| rest.split("\n};").next())
-            .unwrap();
+            .unwrap()
+    }
+
+    /// Each field of a table as written, with the placeholders its text holds.
+    fn placeholders(table: &str) -> std::collections::BTreeMap<String, Vec<String>> {
         let mut out = std::collections::BTreeMap::new();
-        for line in block.lines() {
+        for line in table.lines() {
             let Some((field, text)) = line.trim().split_once(": ") else {
                 continue;
             };
@@ -2368,17 +2374,17 @@ mod tests {
     // instead of the number, and nothing else would notice.
     #[test]
     fn every_translation_keeps_the_placeholders_of_the_english() {
-        let english = placeholders("EN");
+        let english = placeholders(table("EN"));
         assert!(english.len() > 400, "{}", english.len());
-        for table in ["ES", "UK"] {
-            let translated = placeholders(table);
+        for name in ["ES", "UK"] {
+            let translated = placeholders(table(name));
             assert_eq!(
                 english.keys().collect::<Vec<_>>(),
                 translated.keys().collect::<Vec<_>>(),
-                "{table}"
+                "{name}"
             );
             for (field, names) in &english {
-                assert_eq!(&translated[field], names, "{table}.{field}");
+                assert_eq!(&translated[field], names, "{name}.{field}");
             }
         }
     }
@@ -2387,15 +2393,9 @@ mod tests {
     // are missing accents, which no type or test of behaviour would notice.
     #[test]
     fn the_spanish_strings_keep_their_accents() {
-        let source = include_str!("i18n.rs");
-        let table = source
-            .split("const ES: Strings = Strings {")
-            .nth(1)
-            .and_then(|rest| rest.split("\n};").next())
-            .unwrap();
         let mut text = String::new();
         let mut inside = false;
-        for c in table.chars() {
+        for c in table("ES").chars() {
             match c {
                 '{' => inside = true,
                 '}' => inside = false,

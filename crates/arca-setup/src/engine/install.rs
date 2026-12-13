@@ -59,8 +59,9 @@ pub fn run(job: &Job, report: &mut dyn FnMut(Event)) -> Result<(), String> {
             system::unregister_classic_menu()?;
         }
         report(Event::Progress(overall(2, 0.25)));
-        if job.choices.assoc {
-            system::register_associations(dir, job.choices.iso)?;
+        let formats = &job.choices.formats;
+        if job.choices.assoc && !formats.is_empty() {
+            system::register_associations(dir, formats)?;
         } else {
             system::unregister_associations()?;
         }
@@ -75,6 +76,7 @@ pub fn run(job: &Job, report: &mut dyn FnMut(Event)) -> Result<(), String> {
         report(Event::Progress(overall(2, 0.85)));
         let size_kb = u32::try_from(size / 1024).unwrap_or(u32::MAX);
         system::write_uninstall_entry(dir, size_kb)?;
+        system::remember_formats(&job.choices.formats)?;
     }
     report(Event::Progress(overall(2, 1.)));
 

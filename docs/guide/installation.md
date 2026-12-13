@@ -33,7 +33,7 @@ On Linux the desktop window needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12, 
 
 ### Windows
 
-Run the installer. It’s produced with Inno Setup from `windows/arca.iss` and sets Arca up together with the Explorer context menu; see [Windows integration](windows-integration.md).
+Run the installer. It’s Arca’s own, `arca-setup`, and sets Arca up together with the Explorer context menu; see [Windows integration](windows-integration.md).
 
 ### Linux packages
 

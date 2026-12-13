@@ -43,7 +43,7 @@ fn footer(file: &mut Raw, len: u64) -> Result<(Vec<u8>, u64)> {
         }
         let mut footer = file.bytes(at, size)?;
         footer.resize(512, 0);
-        if &footer[..8] == b"conectix" && valid(&footer) {
+        if &footer[..8] == b"conectix" && sealed(&footer, 64) {
             if trailer == 0 && be32(&footer, 60) != 3 {
                 continue;
             }
@@ -55,13 +55,15 @@ fn footer(file: &mut Raw, len: u64) -> Result<(Vec<u8>, u64)> {
     ))
 }
 
-fn valid(footer: &[u8]) -> bool {
-    let sum = footer
+/// Whether the four bytes at `at` hold the ones' complement of the sum of
+/// every other byte.
+fn sealed(bytes: &[u8], at: usize) -> bool {
+    let sum = bytes
         .iter()
         .enumerate()
-        .filter(|(i, _)| !(64..68).contains(i))
+        .filter(|(i, _)| !(at..at + 4).contains(i))
         .fold(0u32, |sum, (_, &b)| sum.wrapping_add(u32::from(b)));
-    !sum == be32(footer, 64)
+    !sum == be32(bytes, at)
 }
 
 struct Dynamic {
@@ -81,12 +83,7 @@ impl Dynamic {
                 "the VHD's dynamic disk header is missing".into(),
             ));
         }
-        let sum = header
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| !(36..40).contains(i))
-            .fold(0u32, |sum, (_, &b)| sum.wrapping_add(u32::from(b)));
-        if !sum != be32(&header, 36) {
+        if !sealed(&header, 36) {
             return Err(Error::Format(
                 "the VHD's dynamic disk header is damaged".into(),
             ));

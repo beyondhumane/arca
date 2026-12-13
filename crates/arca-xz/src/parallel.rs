@@ -89,16 +89,21 @@ struct Job {
 
 type Outcome = (u64, io::Result<Vec<u8>>);
 
+fn zeroed(len: u64) -> io::Result<Vec<u8>> {
+    let too_large = || io::Error::new(io::ErrorKind::OutOfMemory, "XZ block too large");
+    let len = usize::try_from(len).map_err(|_| too_large())?;
+    let mut buf = Vec::new();
+    buf.try_reserve_exact(len).map_err(|_| too_large())?;
+    buf.resize(len, 0);
+    Ok(buf)
+}
+
 fn decode(job: &Job, header: &[u8; 12], flags: [u8; 2], stop: &AtomicBool) -> io::Result<Vec<u8>> {
-    let size = usize::try_from(job.block.size)
-        .map_err(|_| io::Error::new(io::ErrorKind::OutOfMemory, "XZ block too large"))?;
+    let mut out = zeroed(job.block.size)?;
+    let size = out.len();
     let trailer = trailer(job.block, flags);
     let stream = (&header[..]).chain(&job.bytes[..]).chain(&trailer[..]);
     let mut reader = XzReader::new_mem_limit(stream, false, MEMORY_LIMIT_MIB * 1024);
-    let mut out = Vec::new();
-    out.try_reserve_exact(size)
-        .map_err(|_| io::Error::new(io::ErrorKind::OutOfMemory, "XZ block too large"))?;
-    out.resize(size, 0);
     let mut filled = 0;
     loop {
         if stop.load(Ordering::Relaxed) {
@@ -217,13 +222,7 @@ impl<R: Read> Parallel<R> {
 
     fn send_next(&mut self) -> io::Result<()> {
         let block = self.blocks[self.dispatched as usize];
-        let len = usize::try_from(block.padded())
-            .map_err(|_| io::Error::new(io::ErrorKind::OutOfMemory, "XZ block too large"))?;
-        let mut bytes = Vec::new();
-        bytes
-            .try_reserve_exact(len)
-            .map_err(|_| io::Error::new(io::ErrorKind::OutOfMemory, "XZ block too large"))?;
-        bytes.resize(len, 0);
+        let mut bytes = zeroed(block.padded())?;
         self.source.read_exact(&mut bytes).map_err(describe)?;
         let job = Job {
             seq: self.dispatched,

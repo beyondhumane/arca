@@ -1,20 +1,8 @@
-use std::ffi::OsStr;
+mod common;
+
+use common::{names, run, text};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
-
-fn run(args: &[&OsStr]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_arca"))
-        .args(args)
-        .output()
-        .unwrap()
-}
-
-fn text(out: &Output) -> (String, String) {
-    (
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    )
-}
+use std::process::Output;
 
 fn made(dir: &Path, name: &str) -> PathBuf {
     let input = dir.join("input");
@@ -188,15 +176,6 @@ fn a_tar_xz_whose_first_header_is_damaged_is_still_taken_for_a_tar() {
     assert!(out.status.success(), "{stderr}");
     assert!(stdout.contains("entries recovered, 1 lost"), "{stdout}");
     assert!(run(&["test".as_ref(), fixed.as_os_str()]).status.success());
-}
-
-fn names(dir: &Path) -> Vec<std::ffi::OsString> {
-    let mut names: Vec<_> = std::fs::read_dir(dir)
-        .unwrap()
-        .map(|e| e.unwrap().file_name())
-        .collect();
-    names.sort();
-    names
 }
 
 fn never_replaces_a_file(made_as: &str, fresh_as: &str) {

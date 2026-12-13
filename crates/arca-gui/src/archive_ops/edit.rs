@@ -6,7 +6,7 @@
 //! back in full before saying it worked; `rewrite_zip` only then steps the
 //! original aside. Every handle on `out` is closed by the time these return.
 
-use super::{mtime_of, open_source, Job, Paced, BUF};
+use super::{mtime_of, open_source, synced, Job, Notify, Paced, BUF};
 use crate::{detect, Format};
 use arca_core::{Entry, Error, Level, Result};
 use arca_tar::{TarReader, TarWriter};
@@ -14,8 +14,6 @@ use std::collections::HashSet;
 use std::fs::File;
 use std::io::{self, BufReader, BufWriter, Write};
 use std::path::Path;
-
-type Notify<'a> = &'a (dyn Fn(usize, usize, &str) -> bool + Sync);
 
 /// Whether entries can be added to, taken out of and renamed in an archive of
 /// this format. Not the ZIP containers, which keep a signature or a layout,
@@ -265,10 +263,7 @@ fn write_tar(
         written.push(a.name.clone());
         i += 1;
     }
-    let file = w.finish()?.finish()?;
-    file.into_inner()
-        .map_err(|e| Error::Io(e.into_error()))?
-        .sync_all()?;
+    synced(w.finish()?.finish()?)?;
     Ok(written)
 }
 

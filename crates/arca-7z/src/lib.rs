@@ -32,6 +32,21 @@ fn upstream(error: sevenz_rust2::Error, encrypted: bool) -> Error {
     }
 }
 
+fn is_encrypted(block: &sevenz_rust2::Block) -> bool {
+    block
+        .coders
+        .iter()
+        .any(|c| c.encoder_method_id() == sevenz_rust2::EncoderMethod::ID_AES256_SHA256)
+}
+
+fn truncated(encrypted: bool) -> Error {
+    if encrypted {
+        Error::PasswordOrCorrupt
+    } else {
+        Error::Format("truncated 7z entry".into())
+    }
+}
+
 fn entry_path(name: &str) -> Result<std::path::PathBuf> {
     if name.starts_with(['/', '\\']) {
         return Err(Error::Format("absolute 7z entry path".into()));

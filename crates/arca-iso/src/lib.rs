@@ -1,6 +1,6 @@
 //! Read-only ISO 9660 images. No image-writing API is exposed.
 
-use arca_core::extraction::{self, Destination};
+use arca_core::extraction::Destination;
 use arca_core::{Entry, Error, Result};
 use std::fs::File;
 use std::io::{self, BufReader, Read, Seek, SeekFrom, Write};
@@ -13,15 +13,8 @@ use parse::Extent;
 const BUF: usize = 256 * 1024;
 const PREVIEW_LIMIT: u64 = 64 * 1024 * 1024;
 
-pub type Progress<'a> = dyn Fn(usize, usize, &str) -> bool + Sync + 'a;
-
-#[derive(Clone, Copy, Debug)]
-pub enum Conflict {
-    Overwrite,
-    Skip,
-    Rename,
-    Cancel,
-}
+pub use arca_core::extraction::Conflict;
+pub use arca_core::Progress;
 
 pub struct IsoArchive {
     path: PathBuf,
@@ -68,8 +61,7 @@ impl IsoArchive {
             if !progress(i, total, &entry.name) {
                 return Err(Error::Cancelled);
             }
-            let selected = wanted.is_empty() || wanted.get(i).copied().unwrap_or(false);
-            if entry.is_dir || !selected {
+            if entry.is_dir || !selected(wanted, i) {
                 continue;
             }
             tested += 1;
@@ -82,23 +74,12 @@ impl IsoArchive {
     }
 
     pub fn read_entry(&self, index: usize) -> Result<Vec<u8>> {
-        let entry = self
-            .entries
-            .get(index)
-            .ok_or_else(|| Error::Format("ISO entry not found".into()))?;
-        if entry.is_dir {
-            return Err(Error::Unsupported("ISO entry is a directory".into()));
-        }
+        let (entry, extents) = self.file(index)?;
         if entry.size > PREVIEW_LIMIT {
             return Err(Error::Limit("ISO preview exceeds 64 MiB".into()));
         }
         let mut out = Vec::with_capacity(entry.size as usize);
-        copy(
-            &mut File::open(&self.path)?,
-            &self.extents[index],
-            &mut out,
-            &|| true,
-        )?;
+        copy(&mut File::open(&self.path)?, extents, &mut out, &|| true)?;
         Ok(out)
     }
 
@@ -110,6 +91,14 @@ impl IsoArchive {
         out: &mut dyn Write,
         progress: &Progress<'_>,
     ) -> Result<u64> {
+        let (entry, extents) = self.file(index)?;
+        let total = self.entries.len();
+        copy(&mut File::open(&self.path)?, extents, out, &|| {
+            progress(index, total, &entry.name)
+        })
+    }
+
+    fn file(&self, index: usize) -> Result<(&Entry, &[Extent])> {
         let (Some(entry), Some(extents)) = (self.entries.get(index), self.extents.get(index))
         else {
             return Err(Error::Format("ISO entry not found".into()));
@@ -117,10 +106,7 @@ impl IsoArchive {
         if entry.is_dir {
             return Err(Error::Unsupported("ISO entry is a directory".into()));
         }
-        let total = self.entries.len();
-        copy(&mut File::open(&self.path)?, extents, out, &|| {
-            progress(index, total, &entry.name)
-        })
+        Ok((entry, extents))
     }
 
     /// Each file is written to a temporary name next to its destination and
@@ -133,41 +119,29 @@ impl IsoArchive {
         progress: &Progress<'_>,
         conflict: &dyn Fn(&Path) -> Conflict,
     ) -> Result<u64> {
-        let selected = |i: usize| wanted.is_empty() || wanted.get(i).copied().unwrap_or(false);
         let total = (0..self.entries.len())
-            .filter(|&i| selected(i) && !self.entries[i].is_dir)
+            .filter(|&i| selected(wanted, i) && !self.entries[i].is_dir)
             .count();
         let mut destination = Destination::new(&resolve(dest)?);
         let mut source = File::open(&self.path)?;
+        let mut ask = conflict;
         let mut done = 0;
         let mut written = 0;
         for (i, entry) in self.entries.iter().enumerate() {
-            if !selected(i) {
+            if !selected(wanted, i) {
                 continue;
             }
             let carry_on = || progress(done, total, &entry.name);
             if !carry_on() {
                 return Err(Error::Cancelled);
             }
-            let mut reader = ExtentReader {
-                source: &mut source,
-                extents: &self.extents[i],
-                next: 0,
-                left: 0,
-                carry_on: &carry_on,
-                failure: None,
-            };
+            let mut reader = ExtentReader::new(&mut source, &self.extents[i], &carry_on);
             let result = destination.write_entry(
                 &entry.name,
                 entry.is_dir,
                 entry.mtime,
                 &mut reader,
-                &mut |path| match conflict(path) {
-                    Conflict::Overwrite => extraction::Conflict::Overwrite,
-                    Conflict::Skip => extraction::Conflict::Skip,
-                    Conflict::Rename => extraction::Conflict::Rename,
-                    Conflict::Cancel => extraction::Conflict::Cancel,
-                },
+                &mut ask,
             );
             match result {
                 Ok(bytes) => written += bytes.unwrap_or(0),
@@ -208,32 +182,28 @@ pub fn index<R: Read + Seek>(source: &mut R, progress: &dyn Fn() -> bool) -> Res
     })
 }
 
+fn selected(wanted: &[bool], i: usize) -> bool {
+    wanted.is_empty() || wanted.get(i).copied().unwrap_or(false)
+}
+
 fn copy(
     source: &mut File,
     extents: &[Extent],
     out: &mut dyn Write,
     carry_on: &dyn Fn() -> bool,
 ) -> Result<u64> {
+    let mut reader = ExtentReader::new(source, extents, carry_on);
     let mut buf = vec![0u8; BUF];
     let mut written = 0u64;
-    for extent in extents {
-        source.seek(SeekFrom::Start(extent.start))?;
-        let mut left = extent.len;
-        while left > 0 {
-            if !carry_on() {
-                return Err(Error::Cancelled);
-            }
-            let want = left.min(BUF as u64) as usize;
-            let got = source.read(&mut buf[..want])?;
-            if got == 0 {
-                return Err(Error::Format("image ended in the middle of a file".into()));
-            }
-            out.write_all(&buf[..got])?;
-            left -= got as u64;
-            written += got as u64;
-        }
+    loop {
+        let got = match reader.read(&mut buf) {
+            Ok(0) => return Ok(written),
+            Ok(got) => got,
+            Err(e) => return Err(reader.failure.take().unwrap_or(e.into())),
+        };
+        out.write_all(&buf[..got])?;
+        written += got as u64;
     }
-    Ok(written)
 }
 
 // The folder the user picked is trusted even when its path goes through a
@@ -272,6 +242,19 @@ struct ExtentReader<'a> {
     left: u64,
     carry_on: &'a dyn Fn() -> bool,
     failure: Option<Error>,
+}
+
+impl<'a> ExtentReader<'a> {
+    fn new(source: &'a mut File, extents: &'a [Extent], carry_on: &'a dyn Fn() -> bool) -> Self {
+        ExtentReader {
+            source,
+            extents,
+            next: 0,
+            left: 0,
+            carry_on,
+            failure: None,
+        }
+    }
 }
 
 impl Read for ExtentReader<'_> {

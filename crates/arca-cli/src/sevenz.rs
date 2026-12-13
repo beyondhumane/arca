@@ -1,6 +1,6 @@
 use super::{human, parts_note, staged, CodecArg, OnConflict};
 use arca_7z::{create_7z_into, Compression, CreateOptions, SevenZArchive, Source};
-use arca_core::extraction::{Conflict, Destination};
+use arca_core::extraction::Destination;
 use arca_core::{Error, Level, Result};
 use std::fs;
 use std::io::{self, Write};
@@ -158,11 +158,7 @@ pub(super) fn extract(
                 entry.is_dir,
                 entry.mtime,
                 reader,
-                &mut |_| match policy {
-                    OnConflict::Overwrite => Conflict::Overwrite,
-                    OnConflict::Skip => Conflict::Skip,
-                    OnConflict::Rename => Conflict::Rename,
-                },
+                &mut |_| super::conflict(policy),
             )? {
                 bytes += written;
                 files += 1;

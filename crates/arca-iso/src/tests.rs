@@ -587,6 +587,16 @@ fn an_entry_streams_whole_and_a_truncated_image_is_an_error() {
             a.read_entry_to(i, &mut std::io::sink(), &|_, _, _| true)
                 .is_err()
         })
-        .count();
-    assert!(failed > 0);
+        .collect::<Vec<_>>();
+    assert!(!failed.is_empty());
+    let short = |e: &Error| matches!(e, Error::Format(m) if m.contains("middle of a file"));
+    for &&i in &failed {
+        let streamed = a.read_entry_to(i, &mut std::io::sink(), &|_, _, _| true);
+        assert!(short(&streamed.unwrap_err()));
+        assert!(short(&a.read_entry(i).unwrap_err()));
+    }
+    assert!(short(&a.test(&[], &|_, _, _| true).unwrap_err()));
+    let out = tempfile::tempdir().unwrap();
+    let extracted = a.extract(out.path(), &[], &|_, _, _| true, &|_| Conflict::Overwrite);
+    assert!(short(&extracted.unwrap_err()));
 }

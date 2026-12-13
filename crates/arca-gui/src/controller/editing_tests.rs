@@ -1,14 +1,6 @@
+use super::jobs_tests::settle;
 use super::*;
-use crate::test_support::Room;
-
-fn settle(controller: &mut AppController) {
-    let end = Instant::now() + std::time::Duration::from_secs(60);
-    while controller.state.busy || controller.working() {
-        assert!(!controller.receive());
-        assert!(Instant::now() < end, "worker did not complete");
-        std::thread::sleep(std::time::Duration::from_millis(2));
-    }
-}
+use crate::test_support::{Room, GO};
 
 fn names(app: &AppController) -> Vec<String> {
     let mut names: Vec<String> = app.state.entries.iter().map(|e| e.name.clone()).collect();
@@ -28,7 +20,7 @@ fn tar_gz(room: &Room) -> PathBuf {
         Format::TarGz,
         Codec::Deflate,
         Level::FAST,
-        &|_, _, _| true,
+        GO,
         (None, false),
     )
     .unwrap();
@@ -44,7 +36,7 @@ fn a_tar_gz_can_be_changed_and_the_change_taken_back() {
     app.open(archive.clone());
     settle(&mut app);
     assert!(app.writable());
-    assert!(app.can_drop());
+    assert!(app.can_change());
     app.run_job(Job::Delete {
         archive: archive.clone(),
         names: vec!["source/a.txt".into()],

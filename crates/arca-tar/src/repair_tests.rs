@@ -6,8 +6,8 @@ fn sample() -> Vec<u8> {
     w.add("dir/", 0, 1_600_000_000, 0o750, io::empty()).unwrap();
     w.add("dir/one.txt", 700, 1_600_000_001, 0o644, &[b'1'; 700][..])
         .unwrap();
-    let long = format!("{}/{}", "d".repeat(150), "f".repeat(120));
-    w.add(&long, 3, 1_600_000_002, 0o644, &b"abc"[..]).unwrap();
+    w.add(&long_name(), 3, 1_600_000_002, 0o644, &b"abc"[..])
+        .unwrap();
     w.add_link("dir/hard", "dir/one.txt", 1_600_000_003, b'1')
         .unwrap();
     w.add("two.bin", 3000, 1_600_000_004, 0o600, &[2u8; 3000][..])
