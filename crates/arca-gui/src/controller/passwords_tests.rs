@@ -537,3 +537,44 @@ fn changes_still_on_their_way_reach_the_file_before_the_window_closes() {
     again.unlock("master").unwrap();
     assert_eq!(again.entries.len(), 2);
 }
+
+#[test]
+fn the_last_password_that_worked_is_tried_on_the_next_archive() {
+    let room = Room::new();
+    let mut app = with(Vec::new());
+    app.open(zip(&room, "secret"));
+    settle(&mut app);
+    app.dispatch(AppAction::SubmitPassword("secret".into()));
+    settle(&mut app);
+    assert!(app.state.waiting_on_password.is_none());
+    assert!(
+        app.state.saved.keyring.entries.is_empty(),
+        "nothing saved unasked"
+    );
+
+    app.close_archive();
+    app.open(room.archive(Some("secret"), true));
+    settle(&mut app);
+    assert!(app.state.waiting_on_password.is_none());
+    assert_eq!(app.state.archive_password.as_deref(), Some("secret"));
+}
+
+#[test]
+fn a_last_password_that_does_not_fit_leaves_the_box_asking_without_a_warning() {
+    let room = Room::new();
+    let mut app = with(Vec::new());
+    app.open(zip(&room, "secret"));
+    settle(&mut app);
+    app.dispatch(AppAction::SubmitPassword("secret".into()));
+    settle(&mut app);
+
+    app.close_archive();
+    app.open(room.archive(Some("other"), true));
+    settle(&mut app);
+    assert!(matches!(
+        app.state.waiting_on_password,
+        Some(Pending::OpenArchive)
+    ));
+    assert!(!app.state.password_wrong, "nobody typed anything");
+    assert_eq!(app.state.notice, app.s().password_needed);
+}

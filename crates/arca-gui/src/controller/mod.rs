@@ -326,8 +326,10 @@ impl AppController {
             self.state.waiting_on_password = Some(pending);
             // The error itself is written for a log ("malformed archive: ...: wrong
             // password"), in English whatever the window speaks.
-            self.state.notice = if saved {
+            self.state.notice = if saved && self.tried_saved() {
                 self.s().saved_none_fit.to_string()
+            } else if saved {
+                self.s().password_needed.to_string()
             } else if matches!(error, arca_core::Error::PasswordOrCorrupt) {
                 self.s().password_or_corrupt.to_string()
             } else if password.is_some() {

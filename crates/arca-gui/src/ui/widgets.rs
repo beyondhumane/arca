@@ -233,6 +233,112 @@ pub(crate) fn secret_edit(ui: &mut Ui, edit: egui::TextEdit<'_>) -> Response {
     response
 }
 
+/// A secret field with a button inside its right edge that shows and hides
+/// what is typed, as browser and Windows password boxes have. The button is
+/// there only while the field holds something, and the secret goes back to
+/// dots when the field is emptied or not drawn for a frame, so a dialog never
+/// opens with a password on show.
+pub(crate) fn revealable(
+    ui: &mut Ui,
+    edit: egui::TextEdit<'_>,
+    id: egui::Id,
+    empty: bool,
+    show_tip: &str,
+    hide_tip: &str,
+) -> Response {
+    const BUTTON: f32 = 26.0;
+    let key = id.with("shown");
+    let frame = ui.ctx().cumulative_frame_nr();
+    let last: Option<(bool, u64)> = ui.data(|d| d.get_temp(key));
+    let mut shown = !empty && last.is_some_and(|(shown, seen)| shown && seen + 1 >= frame);
+    let edit = edit.id(id).password(!shown).margin(egui::Margin {
+        left: 8,
+        right: 8 + BUTTON as i8,
+        top: 4,
+        bottom: 4,
+    });
+    let response = secret_edit(ui, edit);
+    if !empty {
+        let p = palette_of(ui.ctx());
+        let rect = egui::Rect::from_center_size(
+            egui::pos2(
+                response.rect.right() - 4.0 - BUTTON / 2.0,
+                response.rect.center().y,
+            ),
+            Vec2::splat(BUTTON),
+        );
+        let eye = ui.interact(rect, id.with("reveal"), Sense::click());
+        if eye.clicked() {
+            shown = !shown;
+            response.request_focus();
+        }
+        let tip = if shown { hide_tip } else { show_tip }.to_string();
+        eye.widget_info(|| WidgetInfo::selected(WidgetType::Button, true, shown, &tip));
+        let eye = eye.on_hover_text(tip.as_str());
+        let painter = ui.painter_at(response.rect);
+        if eye.hovered() || eye.has_focus() {
+            painter.rect_filled(rect.shrink(1.0), 6, theme::alpha(p.text, 0.08));
+        }
+        let t = ui.ctx().animate_bool_responsive(eye.id, shown);
+        let tint = if eye.hovered() { p.text } else { p.muted };
+        for (glyph, weight) in [
+            (egui_phosphor::regular::EYE, 1.0 - t),
+            (egui_phosphor::regular::EYE_SLASH, t),
+        ] {
+            if weight > 0.01 {
+                painter.text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    glyph,
+                    theme::icon_font(13.0 + 3.0 * weight),
+                    theme::alpha(tint, weight),
+                );
+            }
+        }
+    }
+    ui.data_mut(|d| d.insert_temp(key, (shown, frame)));
+    response
+}
+
+/// A full-width password field with its reveal button, named for screen
+/// readers by its placeholder.
+pub(crate) fn secret_input(
+    ui: &mut Ui,
+    text: &mut String,
+    id: &str,
+    hint: &str,
+    s: &crate::i18n::Strings,
+) -> Response {
+    let empty = text.is_empty();
+    let edit = field(ui, text).hint_text(hint).desired_width(f32::INFINITY);
+    let response = revealable(
+        ui,
+        edit,
+        egui::Id::new(id),
+        empty,
+        s.show_password_word,
+        s.hide_word,
+    );
+    named(&response, hint);
+    response
+}
+
+/// A switch with its label beside it, the label clickable too.
+pub(crate) fn labeled_switch(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
+    ui.horizontal(|ui| {
+        let mut response = switch(ui, on, label);
+        if ui
+            .add(egui::Label::new(label).sense(Sense::click()))
+            .clicked()
+        {
+            *on = !*on;
+            response.mark_changed();
+        }
+        response
+    })
+    .inner
+}
+
 /// A one-line text field as tall as the buttons beside it, with the text
 /// centred in it; egui's own comes out shorter and sits oddly in a row.
 pub(crate) fn field<'t>(ui: &Ui, text: &'t mut dyn egui::TextBuffer) -> egui::TextEdit<'t> {

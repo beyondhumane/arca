@@ -31,26 +31,12 @@ struct Draft {
     password: Zeroizing<String>,
     auto: bool,
     session: bool,
-    show: bool,
 }
 
 pub(super) const MASTER_FIELD: &str = "arca-vault-master";
 pub(super) const AGAIN_FIELD: &str = "arca-vault-again";
 pub(super) const PROMPT_MASTER_FIELD: &str = "arca-vault-prompt-master";
 pub(super) const SAVED_PASSWORD_FIELD: &str = "arca-saved-password";
-
-fn secret_field<'t>(
-    ui: &egui::Ui,
-    text: &'t mut String,
-    hint: &str,
-    id: &str,
-) -> egui::TextEdit<'t> {
-    field(ui, text)
-        .id(egui::Id::new(id))
-        .password(true)
-        .hint_text(hint)
-        .desired_width(f32::INFINITY)
-}
 
 fn eye(shown: bool, s: &'static Strings) -> (&'static str, &'static str) {
     if shown {
@@ -67,12 +53,8 @@ impl PasswordsPage {
     }
 
     fn master_fields(&mut self, ui: &mut egui::Ui, s: &Strings) {
-        let edit = secret_field(ui, &mut self.master, s.master_password, MASTER_FIELD);
-        let first = secret_edit(ui, edit);
-        named(&first, s.master_password);
-        let edit = secret_field(ui, &mut self.again, s.master_again, AGAIN_FIELD);
-        let second = secret_edit(ui, edit);
-        named(&second, s.master_again);
+        secret_input(ui, &mut self.master, MASTER_FIELD, s.master_password, s);
+        secret_input(ui, &mut self.again, AGAIN_FIELD, s.master_again, s);
     }
 
     fn take_new_master(&mut self, s: &Strings) -> Option<Zeroizing<String>> {
@@ -188,9 +170,7 @@ impl Shell {
     fn vault_locked(&mut self, ui: &mut egui::Ui) {
         let s = self.controller.s();
         let page = &mut self.passwords;
-        let edit = secret_field(ui, &mut page.master, s.master_password, MASTER_FIELD);
-        let typed = secret_edit(ui, edit);
-        named(&typed, s.master_password);
+        let typed = secret_input(ui, &mut page.master, MASTER_FIELD, s.master_password, s);
         let entered = typed.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         ui.add_space(6.0);
         let mut unlock = entered;
@@ -370,30 +350,22 @@ impl Shell {
             named(&mask, s.entry_mask);
             muted(ui, s.entry_mask_hint);
             ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                let (glyph, tip) = eye(draft.show, s);
-                if icon_button(ui, glyph, tip, true).clicked() {
-                    draft.show = !draft.show;
-                }
-                let edit = secret_field(
-                    ui,
-                    &mut draft.password,
-                    s.password_word,
-                    SAVED_PASSWORD_FIELD,
-                )
-                .password(!draft.show);
-                let secret = secret_edit(ui, edit);
-                named(&secret, s.password_word);
-            });
+            secret_input(
+                ui,
+                &mut draft.password,
+                SAVED_PASSWORD_FIELD,
+                s.password_word,
+                s,
+            );
             ui.add_space(6.0);
-            switch(ui, &mut draft.auto, s.try_without_asking);
+            labeled_switch(ui, &mut draft.auto, s.try_without_asking);
             muted(ui, s.try_without_asking_hint);
             ui.add_space(4.0);
             if !unlocked {
                 draft.session = true;
             }
             ui.add_enabled_ui(unlocked, |ui| {
-                switch(ui, &mut draft.session, s.session_only);
+                labeled_switch(ui, &mut draft.session, s.session_only);
             });
             ui.add_space(6.0);
             ui.horizontal(|ui| {
@@ -419,7 +391,6 @@ impl Shell {
             password: entry.password.clone(),
             auto: entry.auto,
             session: entry.session,
-            show: false,
         });
     }
 
@@ -476,14 +447,13 @@ impl Shell {
                 unlock =
                     secondary_button(ui, s.unlock_word, !busy && !page.prompt_master.is_empty())
                         .clicked();
-                let edit = secret_field(
+                let typed = secret_input(
                     ui,
                     &mut page.prompt_master,
-                    s.unlock_saved,
                     PROMPT_MASTER_FIELD,
+                    s.unlock_saved,
+                    s,
                 );
-                let typed = secret_edit(ui, edit);
-                named(&typed, s.unlock_saved);
                 unlock |= typed.lost_focus()
                     && ui.input(|i| i.key_pressed(egui::Key::Enter))
                     && !page.prompt_master.is_empty();
@@ -499,7 +469,7 @@ impl Shell {
         }
         ui.add_space(8.0);
         let mut save = self.controller.state.saved.save_typed;
-        if switch(ui, &mut save, s.save_typed).changed() {
+        if labeled_switch(ui, &mut save, s.save_typed).changed() {
             self.controller.state.saved.save_typed = save;
         }
         picked
@@ -651,6 +621,55 @@ mod tests {
         assert!(matches!(shell.controller.vault_settle(), Some((_, Ok(())))));
         shell.controller.lock_vault();
         shell
+    }
+
+    fn click(at: egui::Pos2) -> Vec<Vec<egui::Event>> {
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        vec![
+            vec![egui::Event::PointerMoved(at)],
+            vec![button(true)],
+            vec![button(false)],
+        ]
+    }
+
+    #[test]
+    fn the_eye_shows_a_secret_keeps_typing_going_and_hides_it_when_the_field_goes() {
+        let mut frames = Frames::new();
+        let mut text = String::new();
+        let rect = std::cell::Cell::new(egui::Rect::NOTHING);
+        let s = crate::i18n::strings(crate::i18n::Lang::En);
+        frames
+            .ctx
+            .set_fonts(super::super::theme::fonts(&Default::default()));
+        let shown = |frames: &Frames| {
+            frames
+                .ctx
+                .data(|d| d.get_temp::<(bool, u64)>(egui::Id::new("secret").with("shown")))
+                .is_some_and(|(shown, _)| shown)
+        };
+        let draw = |ui: &mut egui::Ui, text: &mut String| {
+            rect.set(secret_input(ui, text, "secret", "Password", s).rect);
+        };
+        frames.focus("secret");
+        frames.run(Vec::new(), |ui| draw(ui, &mut text));
+        frames.run(vec![typed("hunter2")], |ui| draw(ui, &mut text));
+        assert!(!shown(&frames));
+        let at = rect.get();
+        let eye = egui::pos2(at.right() - 17.0, at.center().y);
+        for events in click(eye) {
+            frames.run(events, |ui| draw(ui, &mut text));
+        }
+        assert!(shown(&frames));
+        frames.run(vec![typed("!")], |ui| draw(ui, &mut text));
+        assert_eq!(text, "hunter2!", "the field keeps the keyboard");
+        frames.idle(3, |_| {});
+        frames.run(Vec::new(), |ui| draw(ui, &mut text));
+        assert!(!shown(&frames), "a field drawn again starts hidden");
     }
 
     #[test]

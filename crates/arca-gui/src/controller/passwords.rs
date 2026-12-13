@@ -12,6 +12,7 @@ pub(crate) struct PasswordState {
     pub(crate) save_typed: bool,
     trying: Option<Attempts>,
     typed: Option<Zeroizing<String>>,
+    last: Option<Zeroizing<String>>,
     weak: Option<(Vec<PathBuf>, bool)>,
     vault_job: Option<VaultJob>,
     vault_queue: VecDeque<(VaultTask, VaultChange)>,
@@ -61,6 +62,7 @@ struct Attempts {
     archives: Vec<PathBuf>,
     left: Vec<Zeroizing<String>>,
     in_flight: Option<Zeroizing<String>>,
+    saved_any: bool,
 }
 
 impl AppController {
@@ -117,11 +119,18 @@ impl AppController {
                     .map(|i| keyring.entries[i].password.clone())
                     .collect()
             };
+            let saved_any = !left.is_empty();
             left.reverse();
+            if let Some(last) = saved.last.as_ref().filter(|_| !weak) {
+                if !left.contains(last) {
+                    left.push(last.clone());
+                }
+            }
             saved.trying = Some(Attempts {
                 archives,
                 left,
                 in_flight: None,
+                saved_any,
             });
         }
         let Some(attempts) = saved.trying.as_mut() else {
@@ -158,6 +167,16 @@ impl AppController {
 
     /// Whether the password that just failed was the saved one sent for it,
     /// rather than one typed in the box.
+    /// Whether any of the passwords tried on their own came from the saved
+    /// ones, rather than only the last one that worked this session.
+    pub(super) fn tried_saved(&self) -> bool {
+        self.state
+            .saved
+            .trying
+            .as_ref()
+            .is_some_and(|attempts| attempts.saved_any)
+    }
+
     pub(super) fn saved_attempt_failed(&mut self, password: Option<&str>) -> bool {
         let sent = self
             .state
@@ -175,6 +194,9 @@ impl AppController {
         saved.weak = None;
         saved.save_typed = false;
         saved.keyring.touch();
+        if archive.is_some() && !password.is_empty() {
+            saved.last = Some(Zeroizing::new(password.to_string()));
+        }
         let Some(typed) = saved.typed.take() else {
             return;
         };

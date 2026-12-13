@@ -301,7 +301,6 @@ pub(crate) struct Shell {
     /// "Apply to all" in the conflict box.
     conflict_all: bool,
     /// The password in the compress box shown in clear.
-    add_show_password: bool,
     // Whether this Ctrl+V already pasted, through the text egui saw on the
     // clipboard, before V is let go of.
     pasted_text: bool,
@@ -403,7 +402,6 @@ impl Shell {
             row_drop_hover: false,
             conflict_name: None,
             conflict_all: false,
-            add_show_password: false,
             pasted_text: false,
             cut_checked: std::time::Instant::now(),
             anchor: None,

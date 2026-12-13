@@ -8,6 +8,7 @@ use eframe::egui::{self, RichText};
 use egui_phosphor::regular as icon;
 
 pub(super) const ARCHIVE_PASSWORD_FIELD: &str = "arca-archive-password";
+pub(super) const ADD_PASSWORD_FIELD: &str = "arca-add-password";
 
 pub(crate) fn dialog_width(kind: ModalKind, window: f32) -> f32 {
     let wanted: f32 = match kind {
@@ -305,11 +306,7 @@ impl Shell {
         ui.label(RichText::new(hint).color(hex(if warn { p.danger } else { p.muted })));
         ui.add_space(8.0);
         let mut value = self.controller.state.password_input.clone();
-        let edit = field(ui, &mut value)
-            .id(egui::Id::new(ARCHIVE_PASSWORD_FIELD))
-            .password(true)
-            .desired_width(f32::INFINITY);
-        let field = secret_edit(ui, edit);
+        let field = secret_input(ui, &mut value, ARCHIVE_PASSWORD_FIELD, s.password_word, s);
         named(&field, hint);
         // Read before the focus is handed back below: once the field has it
         // again, egui no longer counts it as lost and Enter would do nothing.
@@ -428,10 +425,7 @@ impl Shell {
             }
         });
         ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            switch(ui, &mut self.conflict_all, s.apply_all);
-            ui.label(s.apply_all);
-        });
+        labeled_switch(ui, &mut self.conflict_all, s.apply_all);
         ui.add_space(8.0);
         let all = self.conflict_all;
         let typed = self
@@ -952,8 +946,6 @@ impl Shell {
         }
 
         if matches!(format, Format::Zip | Format::SevenZ | Format::Rar) {
-            let show = self.add_show_password;
-            let mut toggle = false;
             let mut hide_names = self.controller.state.hide_names;
             let mut hide_changed = false;
             card(
@@ -962,29 +954,19 @@ impl Shell {
                 Some(s.password_optional),
                 false,
                 |ui| {
-                    ui.horizontal(|ui| {
-                        let eye = if show { icon::EYE_SLASH } else { icon::EYE };
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            toggle = icon_button(ui, eye, s.show_password_word, true).clicked();
-                            let edit = field(ui, &mut self.controller.state.add_password)
-                                .password(!show)
-                                .desired_width(f32::INFINITY);
-                            let field = secret_edit(ui, edit);
-                            named(&field, s.password_word);
-                        });
-                    });
+                    secret_input(
+                        ui,
+                        &mut self.controller.state.add_password,
+                        ADD_PASSWORD_FIELD,
+                        s.password_word,
+                        s,
+                    );
                     if crate::controller::hides_names(format) {
                         ui.add_space(6.0);
-                        ui.horizontal(|ui| {
-                            hide_changed = switch(ui, &mut hide_names, s.hide_names).changed();
-                            ui.label(s.hide_names);
-                        });
+                        hide_changed = labeled_switch(ui, &mut hide_names, s.hide_names).changed();
                     }
                 },
             );
-            if toggle {
-                self.add_show_password = !show;
-            }
             if hide_changed {
                 self.controller.state.hide_names = hide_names;
             }
@@ -992,10 +974,7 @@ impl Shell {
         if format == Format::Rar {
             let mut rar = self.controller.state.rar;
             card(ui, s.rar_options, None, false, |ui| {
-                ui.horizontal(|ui| {
-                    switch(ui, &mut rar.solid, s.solid_archive);
-                    ui.label(s.solid_archive);
-                });
+                labeled_switch(ui, &mut rar.solid, s.solid_archive);
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     let mut on = rar.recovery.is_some();
