@@ -1026,8 +1026,8 @@ fn a_cut_is_not_armed_when_taking_out_by_name_would_take_more_than_lands() {
         ("dup.txt", b"second"),
         ("Case.txt", b"upper"),
         ("case.txt", b"lower"),
-        ("x:y.txt", b"colon"),
-        ("x_y.txt", b"underscore"),
+        ("10:30.log", b"colon"),
+        ("10_30.log", b"underscore"),
         ("alone.txt", b"alone"),
     ] {
         w.add(name, data, Codec::Store, Level::STORE, None).unwrap();
@@ -1056,7 +1056,7 @@ fn a_cut_is_not_armed_when_taking_out_by_name_would_take_more_than_lands() {
     tick(&mut app, &cases[..1]);
     assert!(app.cut_lands_whole(&dir));
 
-    let colons = [at(&app, "x:y.txt"), at(&app, "x_y.txt")];
+    let colons = [at(&app, "10:30.log"), at(&app, "10_30.log")];
     tick(&mut app, &colons);
     assert_eq!(app.cut_lands_whole(&dir), cfg!(not(windows)));
 }
