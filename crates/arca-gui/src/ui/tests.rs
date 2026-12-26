@@ -1180,23 +1180,28 @@ fn a_gui_conf_written_by_hand_cannot_break_the_keys() {
 #[test]
 fn menus_and_the_table_of_keys_show_the_keys_a_command_has_now() {
     let s = crate::i18n::strings(super::Lang::En);
+    let ctrl = if cfg!(target_os = "macos") {
+        "\u{2318}"
+    } else {
+        "Ctrl+"
+    };
     let mut map = super::keymap::Keymap::default();
-    assert_eq!(map.label_for("ctrl-o", s), "Ctrl+O");
-    assert_eq!(map.label_for("ctrl-v", s), "Ctrl+V");
+    assert_eq!(map.label_for("ctrl-o", s), format!("{ctrl}O"));
+    assert_eq!(map.label_for("ctrl-v", s), format!("{ctrl}V"));
     map.bind(command_index(Shortcut::Open), chord("f6"));
     assert_eq!(map.label_for("ctrl-o", s), "F6");
     let [commands, fixed] = super::dialogs::shortcut_rows(&map, s);
     assert!(commands.contains(&(vec!["F6".to_string()], s.open)));
     assert!(fixed
         .iter()
-        .any(|(keys, what)| keys == &["Ctrl+C"] && *what == s.copy_word));
+        .any(|(keys, what)| keys == &[format!("{ctrl}C")] && *what == s.copy_word));
     map.clear(command_index(Shortcut::Open));
     assert_eq!(map.label_for("ctrl-o", s), "");
     let [commands, _] = super::dialogs::shortcut_rows(&map, s);
     assert!(commands.iter().all(|(_, what)| *what != s.open));
     assert_eq!(
         super::keymap::Keymap::default().label_for("ctrl-comma", s),
-        "Ctrl+,"
+        format!("{ctrl},")
     );
 }
 
