@@ -354,3 +354,33 @@ fn a_stopped_replacement_keeps_the_archive_it_was_replacing() {
         assert!(leftovers(&room.0).is_empty(), "{format:?}");
     }
 }
+
+// Two archives called the same in different folders: opening from the second
+// must not write over the copy the first one handed to another program.
+#[test]
+fn opening_from_two_archives_with_one_name_keeps_both_copies() {
+    let room = Room::new();
+    let opened: Vec<(PathBuf, &str)> = ["first", "second"]
+        .into_iter()
+        .map(|text| {
+            let dir = room.path(text);
+            fs::create_dir(&dir).unwrap();
+            fs::write(dir.join("note.txt"), text).unwrap();
+            let archive = dir.join("same.zip");
+            make(&archive, &[dir.join("note.txt")], Format::Zip).unwrap();
+            let entries = list_entries(&archive, None, GO).unwrap().0;
+            let opened = extract_one(&archive, &entries[0], None, GO).unwrap();
+            let again = extract_one(&archive, &entries[0], None, GO).unwrap();
+            assert_eq!(opened, again, "opening it again reuses its folder");
+            (opened, text)
+        })
+        .collect();
+    let read: Vec<_> = opened
+        .iter()
+        .map(|(path, _)| fs::read_to_string(path).unwrap())
+        .collect();
+    for (path, _) in &opened {
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+    assert_eq!(read, ["first", "second"]);
+}

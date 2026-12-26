@@ -8,6 +8,7 @@ use arca_zip::ZipArchive;
 use rayon::prelude::*;
 use std::collections::HashSet;
 use std::fs::{self, File};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -510,16 +511,26 @@ fn unknown() -> arca_core::Error {
     arca_core::Error::Unsupported("unknown format".into())
 }
 
+/// The folder entries opened from `archive` are extracted to. Named after where
+/// the archive is as well as what it is called: two archives with one name
+/// would otherwise write over files another program still has open.
+pub(crate) fn open_room(archive: &Path) -> std::io::Result<PathBuf> {
+    let mut place = DefaultHasher::new();
+    fs::canonicalize(archive)
+        .unwrap_or_else(|_| archive.to_path_buf())
+        .hash(&mut place);
+    Ok(fs::canonicalize(std::env::temp_dir())?
+        .join("Arca")
+        .join(format!("{}-{:x}", archive_stem(archive), place.finish())))
+}
+
 pub(crate) fn extract_one(
     archive: &Path,
     entry: &Entry,
     password: Option<&str>,
     notify: Notify<'_>,
 ) -> arca_core::Result<PathBuf> {
-    let room = fs::canonicalize(std::env::temp_dir())?
-        .join("Arca")
-        .join(archive_stem(archive));
-    extract_one_into(&room, archive, entry, password, notify)
+    extract_one_into(&open_room(archive)?, archive, entry, password, notify)
 }
 
 /// Extracts one entry under `room`, keeping its path inside the archive, and

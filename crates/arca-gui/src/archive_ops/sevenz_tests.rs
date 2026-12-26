@@ -20,10 +20,7 @@ fn sevenz_open_rejects_entries_changed_since_listing_without_writing() {
         .find(|e| e.name == "source/a.txt")
         .unwrap()
         .clone();
-    let temp = fs::canonicalize(std::env::temp_dir())
-        .unwrap()
-        .join("Arca")
-        .join(archive_stem(&archive));
+    let temp = open_room(&archive).unwrap();
     assert!(!temp.exists());
     entry.name = "stale.txt".into();
     let result = extract_one(&archive, &entry, None, GO);
@@ -63,9 +60,7 @@ fn wrong_password_never_creates_or_truncates_destinations_or_open_file_output() 
         assert!(extract(&archive, &dest, &[], &notify, &ask, Some("wrong")).is_err());
         assert_eq!(fs::read(dest.join("source/a.txt")).unwrap(), b"keep me");
         assert!(!dest.join("source/empty").exists());
-        let temp = std::env::temp_dir()
-            .join("Arca")
-            .join(archive_stem(&archive));
+        let temp = open_room(&archive).unwrap();
         assert!(!temp.exists());
         assert!(extract_one(&archive, &entries[index], Some("wrong"), &notify).is_err());
         assert!(!temp.exists());
