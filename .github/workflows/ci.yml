@@ -163,6 +163,18 @@ jobs:
           cargo test -p arca-core -p arca-7z -p arca-rar -p arca-cli --locked
           python3 crates/arca-rar/tests/check-features.py
 
+      # The release workflow runs every test on macOS before it packages, so a
+      # test that only fails there has to show up here, not while publishing.
+      # The names of the failures go to annotations, readable without the log.
+      - name: Every test on macOS
+        if: matrix.os == 'macos-latest'
+        shell: bash
+        run: |
+          cargo test --workspace --locked --no-fail-fast 2>&1 | tee tests.log || {
+            grep -E '^test .* FAILED$|panicked at|^error' tests.log | head -n 9 | sed 's/^/::error::/'
+            exit 1
+          }
+
       - name: Release RAR smoke test
         shell: bash
         run: target/release/arca test crates/arca-rar/tests/fixtures/volume.part4.rar
