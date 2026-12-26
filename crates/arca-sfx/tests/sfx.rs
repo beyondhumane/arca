@@ -9,7 +9,17 @@ use arca_zip::ZipWriter;
 use std::fs;
 use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Child, Command, Output, Stdio};
+use std::sync::{Mutex, MutexGuard};
+
+// Linux refuses to run a file somebody has open for writing, and a program
+// started while another test writes its own holds that file open too until it
+// has finished starting. So nothing is written while something starts.
+static PROGRAMS: Mutex<()> = Mutex::new(());
+
+fn alone() -> MutexGuard<'static, ()> {
+    PROGRAMS.lock().unwrap_or_else(|held| held.into_inner())
+}
 
 fn stub() -> Vec<u8> {
     fs::read(env!("CARGO_BIN_EXE_arca-sfx")).unwrap()
@@ -37,6 +47,7 @@ fn program(dir: &Path, name: &str, payload: &[u8], flags: u32) -> PathBuf {
 }
 
 fn write_program(path: &Path, bytes: &[u8]) {
+    let _alone = alone();
     fs::write(path, bytes).unwrap();
     #[cfg(unix)]
     {
@@ -46,7 +57,18 @@ fn write_program(path: &Path, bytes: &[u8]) {
 }
 
 fn run(exe: &Path, args: &[&str]) -> Output {
-    Command::new(exe).args(args).output().unwrap()
+    launch(Command::new(exe).args(args).stdin(Stdio::null()))
+        .wait_with_output()
+        .unwrap()
+}
+
+fn launch(command: &mut Command) -> Child {
+    let _alone = alone();
+    command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap()
 }
 
 fn failed(output: &Output) -> String {
@@ -110,21 +132,13 @@ fn the_console_flag_asks_on_standard_input() {
     let temp = tempfile::tempdir().unwrap();
     let exe = program(temp.path(), "asks", &zip(&[("a.txt", b"a")]), CONSOLE);
     let dest = temp.path().join("typed here");
-    let mut child = Command::new(&exe)
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
+    let mut child = launch(Command::new(&exe).stdin(Stdio::piped()));
     writeln!(child.stdin.take().unwrap(), "\"{}\"", dest.display()).unwrap();
     let output = child.wait_with_output().unwrap();
     assert!(output.status.success(), "{output:?}");
     assert_eq!(fs::read(dest.join("a.txt")).unwrap(), b"a");
     let asks = program(temp.path(), "default", &zip(&[("b.txt", b"b")]), CONSOLE);
-    let output = Command::new(&asks)
-        .stdin(std::process::Stdio::null())
-        .output()
-        .unwrap();
+    let output = run(&asks, &[]);
     assert!(output.status.success(), "{output:?}");
     let beside = temp.path().join("default");
     let beside = if beside == asks {
@@ -172,13 +186,13 @@ fn damage_is_reported_and_leaves_no_file_behind() {
     let good = program(temp.path(), "cut", &zip(&[("a.txt", b"hello")]), 0);
     let bytes = fs::read(&good).unwrap();
     for keep in [bytes.len() - 1, bytes.len() - 40, stub().len() + 10] {
-        fs::write(&good, &bytes[..keep]).unwrap();
+        write_program(&good, &bytes[..keep]);
         failed(&run(&good, &["-o", dest.to_str().unwrap(), "--console"]));
     }
     let mut odd = bytes.clone();
     let trailer = odd.len() - sfx::TRAILER_LEN as usize;
     odd[trailer] ^= 1;
-    fs::write(&good, &odd).unwrap();
+    write_program(&good, &odd);
     failed(&run(&good, &["-o", dest.to_str().unwrap(), "--console"]));
 }
 
@@ -205,12 +219,7 @@ fn an_output_folder_never_waits_for_a_click() {
     let dest = temp.path().join("out");
     let broken = program(temp.path(), "broken", b"not a zip", 0);
     for (exe, works) in [(&exe, true), (&broken, false)] {
-        let mut child = Command::new(exe)
-            .args(["-o", dest.to_str().unwrap()])
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-            .unwrap();
+        let mut child = launch(Command::new(exe).args(["-o", dest.to_str().unwrap()]));
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
         let status = loop {
             if let Some(status) = child.try_wait().unwrap() {
