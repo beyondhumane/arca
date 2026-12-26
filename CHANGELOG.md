@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.3.0](https://github.com/beyondhumane/arca/compare/v1.2.0...v1.3.0) (2026-12-26)
+
+
+### Features
+
+* **arca-gui:** reveal passwords in place and retry the last one ([f41b463](https://github.com/beyondhumane/arca/commit/f41b463459bb6784f18e29ac746d03700bb75e50))
+
+
+### Bug fixes
+
+* **arca-gui:** keep files opened from same-named archives apart ([046eee8](https://github.com/beyondhumane/arca/commit/046eee8f41c8f92b09c44c3d2de6a3fcd4fd1212))
+
 ## [1.2.0](https://github.com/beyondhumane/arca/compare/v1.1.0...v1.2.0) (2026-12-13)
 
 
